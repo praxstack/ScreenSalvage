@@ -1,0 +1,504 @@
+#!/bin/bash
+# Live smoke suite. Each check switches the real screens for a few seconds,
+# prints the evidence it relied on, and leaves the normal layout behind.
+#
+#   scripts/smoke.sh            checks on the build in build/
+#   scripts/smoke.sh --agent    checks on the installed app and its launchd agent
+#
+# The first form needs no ScreenSalvage copy to be running. Settings used by
+# these runs live in their own store and never touch the real ones.
+set -u
+cd "$(dirname "$0")/.."
+
+APP="build/ScreenSalvage.app/Contents/MacOS/ScreenSalvage"
+INSTALLED="/Applications/ScreenSalvage.app/Contents/MacOS/ScreenSalvage"
+LABEL="local.screensalvage.agent"
+MARGINS="${SMOKE_MARGINS:-40,0,64,160}"
+OUT="$(mktemp -d "${TMPDIR:-/tmp}/screensalvage-smoke.XXXXXX")"
+PASS=0
+FAIL=0
+SKIP=0
+
+say()  { printf '%s\n' "$*"; }
+pass() { PASS=$((PASS + 1)); say "PASS  $1"; shift; for line in "$@"; do say "      $line"; done; }
+fail() { FAIL=$((FAIL + 1)); say "FAIL  $1"; shift; for line in "$@"; do say "      $line"; done; }
+skip() { SKIP=$((SKIP + 1)); say "SKIP  $1"; shift; for line in "$@"; do say "      $line"; done; }
+
+layout()  { "$APP" --probe 2>/dev/null | sed -n 's/^displays: //p'; }
+# By process name: launchd starts its copy as "Contents/MacOS/ScreenSalvage",
+# so the full path is not in its command line.
+running() { pgrep -x ScreenSalvage | tr '\n' ' '; }
+evidence() { grep -m1 -E "$2" "$1" | sed -E 's/^\[[0-9:.]+\] //' | cut -c1-150; }
+
+# Waits until a line matching $2 is in file $1, for at most $3 seconds.
+await() {
+    local tries=$(( $3 * 5 ))
+    while [ "$tries" -gt 0 ]; do
+        grep -q -E "$2" "$1" 2>/dev/null && return 0
+        sleep 0.2
+        tries=$((tries - 1))
+    done
+    return 1
+}
+
+# Waits until the display layout equals $1, for at most $2 seconds.
+await_layout() {
+    local tries=$(( $2 * 2 ))
+    while [ "$tries" -gt 0 ]; do
+        [ "$(layout)" = "$1" ] && return 0
+        sleep 0.5
+        tries=$((tries - 1))
+    done
+    return 1
+}
+
+start() { # name, then the app's arguments
+    local name="$1"; shift
+    # Each check starts from the normal layout, with nothing left of the last.
+    [ -z "${START_NOWAIT:-}" ] && [ -n "${BASE:-}" ] && await_layout "$BASE" 10
+    "$APP" --test $LOCK_FLAG --margins "$MARGINS" --text-size 2 "$@" 2> "$OUT/$name.log" &
+    PID=$!
+}
+
+# Waits for the app to end by itself, for at most $1 seconds (60 if not
+# given), then ends it, so that a stuck app cannot hold the screens.
+finish() {
+    local tries=$(( ${1:-60} * 2 ))
+    while kill -0 "$PID" 2>/dev/null && [ "$tries" -gt 0 ]; do sleep 0.5; tries=$((tries - 1)); done
+    if kill -0 "$PID" 2>/dev/null; then
+        kill -9 "$PID"
+        fail "the app ended by itself" "pid $PID did not end in time and was killed; the check after this is not to be trusted"
+    fi
+    wait "$PID" 2>/dev/null
+}
+
+# Seconds from one log clock time to a later one, across midnight too.
+seconds_between() {
+    python3 - "$1" "$2" <<'PY'
+import sys, datetime
+a, b = (datetime.datetime.strptime(x, "%H:%M:%S.%f") for x in sys.argv[1:3])
+gap = (b - a).total_seconds()
+print(f"{gap + 86400 if gap < -1 else gap:.2f}")
+PY
+}
+
+displays_in() { echo "$1" | tr '|' '\n' | grep -c .; }
+
+restored() { # name
+    if await_layout "$BASE" 8; then return 0; fi
+    fail "$1: layout restored" "expected: $BASE" "found:    $(layout)"
+    return 1
+}
+
+if [ "${1:-}" = "--agent" ]; then
+    APP="$INSTALLED"
+    [ -x "$APP" ] || { say "No installed app at $INSTALLED"; exit 2; }
+    say "Agent checks on the installed app"
+    target="gui/$(id -u)/$LABEL"
+    LOG="$HOME/Library/Logs/ScreenSalvage.log"
+
+    state="$(launchctl print "$target" 2>/dev/null | sed -n 's/^[[:space:]]*state = //p' | head -1)"
+    pid="$(launchctl print "$target" 2>/dev/null | sed -n 's/^[[:space:]]*pid = //p' | head -1)"
+    if [ "$state" = "running" ] && [ -n "$pid" ]; then
+        pass "launchd runs the agent" "launchctl print $target: state = running, pid = $pid" \
+             "program: $(launchctl print "$target" | sed -n 's/^[[:space:]]*program identifier = //p' | head -1) of $(launchctl print "$target" | sed -n 's/^[[:space:]]*parent bundle identifier = //p' | head -1)"
+    else
+        fail "launchd runs the agent" "state = ${state:-not loaded}. Switch on Start at Login from the menu bar icon first, or run: $INSTALLED --login on"
+        say; say "passed $PASS, failed $FAIL"; exit 1
+    fi
+
+    # Sets back=on when a new picture is logged, back=waiting when the app
+    # says it is holding off (a locked screen, sleeping displays).
+    came_back() {
+        if [ "$(grep -c "first frame on screen" "$LOG")" -gt "$count_before" ]; then back=on; return 0; fi
+        if [ "$(grep -c "waiting to switch on" "$LOG")" -gt "$waits_before" ]; then
+            # Waiting is right only while the screen is locked or asleep.
+            if "$INSTALLED" --probe | grep -q -e "screen locked: true" -e "displays asleep: true"; then back=waiting; else back=stuck; fi
+            return 0
+        fi
+        return 1
+    }
+    count_before="$(grep -c "first frame on screen" "$LOG")"
+    waits_before="$(grep -c "waiting to switch on" "$LOG")"
+    kill -9 "$pid"
+    killed_at="$(date +%H:%M:%S)"
+    newpid=""
+    for _ in $(seq 1 60); do
+        sleep 0.5
+        newpid="$(launchctl print "$target" 2>/dev/null | sed -n 's/^[[:space:]]*pid = //p' | head -1)"
+        [ -n "$newpid" ] && [ "$newpid" != "$pid" ] && break
+        newpid=""
+    done
+    if [ -n "$newpid" ]; then
+        back=""
+        for _ in $(seq 1 40); do
+            came_back && break
+            sleep 0.5
+        done
+        if [ "$back" = "on" ]; then
+            pass "killed with -9, started again and switched back on" \
+                 "killed pid $pid at $killed_at, launchd started pid $newpid" \
+                 "log: $(tail -40 "$LOG" | grep "started (by launchd" | tail -1)" \
+                 "log: $(tail -40 "$LOG" | grep "first frame on screen" | tail -1)"
+        elif [ "$back" = "waiting" ]; then
+            pass "killed with -9, started again; waiting for the unlock to switch back on" \
+                 "killed pid $pid at $killed_at, launchd started pid $newpid" \
+                 "log: $(tail -40 "$LOG" | grep "started (by launchd" | tail -1)" \
+                 "log: $(tail -40 "$LOG" | grep "waiting to switch on" | tail -1)" \
+                 "the screen is locked, so switching back on could not be seen in this run"
+        else
+            fail "killed with -9, started again and switched back on" "pid $newpid started but no picture; see $LOG"
+        fi
+    else
+        fail "killed with -9, started again" "no new pid within 30 s"
+    fi
+
+    pid="$(launchctl print "$target" 2>/dev/null | sed -n 's/^[[:space:]]*pid = //p' | head -1)"
+    # -n starts a second process. Without it macOS only tells the running copy.
+    open -n -a /Applications/ScreenSalvage.app
+    sleep 5
+    copies="$(running)"
+    if [ "$(echo "$copies" | wc -w | tr -d ' ')" = "1" ] && [ "$(echo "$copies" | tr -d ' ')" = "$pid" ]; then
+        pass "opened by hand while running: still one copy" "pids running: $copies(the launchd copy, pid $pid)"
+    else
+        fail "opened by hand while running: still one copy" "pids running: $copies, launchd pid: $pid"
+    fi
+
+    kill -TERM "$pid"
+    sleep 14
+    after="$(launchctl print "$target" 2>/dev/null | sed -n 's/^[[:space:]]*pid = //p' | head -1)"
+    if [ -z "$after" ] && [ -z "$(running)" ]; then
+        pass "a clean quit stays quit" "14 s after quitting: no pid, last exit code = $(launchctl print "$target" | sed -n 's/^[[:space:]]*last exit code = //p' | head -1)"
+    else
+        fail "a clean quit stays quit" "pid ${after:-none} is running again"
+    fi
+
+    count_before="$(grep -c "first frame on screen" "$LOG")"
+    waits_before="$(grep -c "waiting to switch on" "$LOG")"
+    open -a /Applications/ScreenSalvage.app
+    back=""
+    for _ in $(seq 1 50); do
+        came_back && break
+        sleep 0.5
+    done
+    pid="$(launchctl print "$target" 2>/dev/null | sed -n 's/^[[:space:]]*pid = //p' | head -1)"
+    copies="$(running)"
+    if { [ "$back" = "on" ] || [ "$back" = "waiting" ]; } && [ -n "$pid" ] && [ "$(echo "$copies" | tr -d ' ')" = "$pid" ]; then
+        pass "opened by hand after a quit: launchd runs it" "pids running: $copies= launchd pid $pid" \
+             "log: $(tail -40 "$LOG" | grep "started (" | tail -1)" \
+             "working area: $([ "$back" = "on" ] && echo "switched on" || echo "waiting (screen locked or asleep)")"
+    else
+        fail "opened by hand after a quit: launchd runs it" "picture: ${back:-no}, launchd pid: ${pid:-none}, running: $copies"
+    fi
+
+    say; say "passed $PASS, failed $FAIL"
+    [ "$FAIL" -eq 0 ]; exit
+fi
+
+[ -x "$APP" ] || { say "Build first: scripts/build-app.sh"; exit 2; }
+if [ -n "$(running)" ]; then
+    say "A ScreenSalvage copy is running (pid $(running)). Quit it first: these checks need the normal layout."
+    exit 2
+fi
+probe="$("$APP" --probe 2>/dev/null)"
+echo "$probe" | grep -q "screen recording allowed: true" || { say "This terminal needs the Screen Recording permission."; exit 2; }
+# SMOKE_IGNORE_LOCK=1 runs the checks behind a locked screen (nobody there to
+# unlock). The stop shortcut cannot be pressed then, so that check is skipped.
+LOCK_FLAG=""
+if [ "${SMOKE_IGNORE_LOCK:-}" = "1" ]; then
+    LOCK_FLAG="--ignore-lock"
+    # At the lock screen the displays sleep within a minute, and macOS keeps
+    # a closed working desktop online until they wake. So hold them awake.
+    caffeinate -d -u -t 900 &
+    AWAKE=$!
+    trap 'kill "$AWAKE" 2>/dev/null' EXIT
+    say "Running behind the lock screen (SMOKE_IGNORE_LOCK=1)"
+    sleep 2
+fi
+BASE="$(layout)"
+say "Normal layout: $BASE"
+say "Logs: $OUT"
+say
+
+# 1. On, picture, off.
+start on --on --no-confirm --auto-quit 6
+finish
+if grep -q "first frame on screen" "$OUT/on.log" && grep -q "report: state=on" "$OUT/on.log"; then
+    restored "on and off" && pass "switches on, shows a picture, restores the layout" \
+        "$(evidence "$OUT/on.log" '^.*layout: ')" "$(evidence "$OUT/on.log" 'report: ')" "$(evidence "$OUT/on.log" 'restored: ')"
+else
+    fail "switches on and shows a picture" "$(tail -3 "$OUT/on.log")"
+fi
+
+# 2. Nobody confirms: back to the full screen.
+start revert --on --confirm-seconds 3 --auto-quit 10
+finish
+if grep -q "layout not confirmed; going back to the full screen" "$OUT/revert.log" && grep -q "report: state=off" "$OUT/revert.log"; then
+    restored "auto-revert" && pass "goes back by itself when nobody confirms" \
+        "$(evidence "$OUT/revert.log" 'not confirmed')" "$(evidence "$OUT/revert.log" 'report: ')"
+else
+    fail "goes back by itself when nobody confirms" "$(tail -3 "$OUT/revert.log")"
+fi
+
+# 3. Lock and unlock (stand-in signals).
+start lock --on --no-confirm --auto-quit 16
+if await "$OUT/lock.log" "first frame on screen" 8; then
+    kill -USR1 "$PID"; await "$OUT/lock.log" "turning off \(screen locked\)" 4; locked=$?
+    sleep 2
+    kill -USR2 "$PID"; sleep 5
+    finish
+    frames="$(grep -c "first frame on screen" "$OUT/lock.log")"
+    if [ "$locked" -eq 0 ] && [ "$frames" -ge 2 ] && grep -q "report: state=on" "$OUT/lock.log"; then
+        restored "lock" && pass "off when the screen locks, on again after unlock" \
+            "$(evidence "$OUT/lock.log" 'turning off \(screen locked\)')" "pictures started: $frames times" "$(evidence "$OUT/lock.log" 'report: ')"
+    else
+        fail "off when the screen locks, on again after unlock" "locked seen: $locked, pictures started: $frames" "$(tail -2 "$OUT/lock.log")"
+    fi
+else
+    kill "$PID" 2>/dev/null; finish; fail "lock: never switched on" "$(tail -3 "$OUT/lock.log")"
+fi
+
+# 4. A switch-on that fails twice is tried again.
+start retry --on --no-confirm --fail-first 2 --auto-quit 24
+finish
+tries="$(grep -c "trying again in" "$OUT/retry.log")"
+# The waits must really be kept: about 4 s, then about 12 s.
+gaps="$(python3 - "$OUT/retry.log" <<'PY'
+import sys, re, datetime
+lines = [l for l in open(sys.argv[1]) if l.startswith("[")]
+def at(line): return datetime.datetime.strptime(line[1:13], "%H:%M:%S.%f")
+out = []
+for i, line in enumerate(lines[:-1]):
+    m = re.search(r"trying again in (\d+) s", line)
+    if m:
+        gap = (at(lines[i + 1]) - at(line)).total_seconds()
+        if gap < -1: gap += 86400
+        out.append(f"{m.group(1)}:{gap:.1f}")
+print(" ".join(out))
+PY
+)"
+kept=yes
+for pair in $gaps; do
+    python3 -c "import sys; want, got = map(float, '$pair'.split(':')); sys.exit(0 if want - 0.5 <= got <= want + 4 else 1)" || kept=no
+done
+if [ "$tries" -eq 2 ] && [ "$(echo $gaps | wc -w | tr -d ' ')" -eq 2 ] && [ "$kept" = "yes" ] && grep -q "first frame on screen" "$OUT/retry.log" && grep -q "report: state=on" "$OUT/retry.log"; then
+    restored "retry" && pass "two failed starts, then on at the third try" \
+        "waits asked for and kept (asked:measured seconds): $gaps" "$(evidence "$OUT/retry.log" 'report: ')"
+else
+    fail "two failed starts, then on at the third try" "retries: $tries, waits (asked:measured): $gaps" "$(tail -3 "$OUT/retry.log")"
+fi
+
+# 5. Three failures: gives up and says so.
+start giveup --on --no-confirm --fail-first 3 --auto-quit 22
+finish
+failures="$(grep -c "failed: " "$OUT/giveup.log")"
+if [ "$failures" -eq 3 ] && grep "report: state=off" "$OUT/giveup.log" | grep -q "error=" && ! grep "report: state=off" "$OUT/giveup.log" | grep -q "error=none" && ! grep -q "first frame" "$OUT/giveup.log"; then
+    restored "give up" && pass "three failed starts: stops trying and reports" "failures logged: $failures" "$(evidence "$OUT/giveup.log" 'report: ')"
+else
+    fail "three failed starts: stops trying and reports" "failures: $failures" "$(tail -3 "$OUT/giveup.log")"
+fi
+
+# 6. Killed outright: macOS puts the layout back.
+start kill9 --on --no-confirm --auto-quit 30
+if await "$OUT/kill9.log" "first frame on screen" 8; then
+    during="$(layout)"
+    kill -9 "$PID"; finish
+    started=$(date +%s)
+    if [ "$during" != "$BASE" ] && await_layout "$BASE" 8; then
+        pass "killed with -9: macOS restores the layout by itself" "while on: $during" "after kill -9 (within $(( $(date +%s) - started + 1 )) s): $(layout)"
+    else
+        fail "killed with -9: macOS restores the layout by itself" "found: $(layout)"
+    fi
+else
+    kill "$PID" 2>/dev/null; finish; fail "kill -9: never switched on" "$(tail -3 "$OUT/kill9.log")"
+fi
+
+# 7. Main thread hangs: the app ends itself.
+start hang --on --no-confirm --auto-quit 60
+if await "$OUT/hang.log" "first frame on screen" 8; then
+    sleep 2
+    kill -HUP "$PID"
+    began=$(date +%s)
+    finish; code=$?
+    took=$(( $(date +%s) - began ))
+    if [ "$code" -eq 70 ] && grep -q "stopped responding" "$OUT/hang.log" && [ "$took" -le 25 ]; then
+        restored "hang" && pass "a hung app ends itself and the layout comes back" \
+            "exit code $code after $took s" "$(evidence "$OUT/hang.log" 'stopped responding')"
+    else
+        fail "a hung app ends itself" "exit code $code after $took s" "$(tail -2 "$OUT/hang.log")"
+    fi
+else
+    kill "$PID" 2>/dev/null; finish; fail "hang: never switched on" "$(tail -3 "$OUT/hang.log")"
+fi
+
+# 8. A monitor appears and disappears while on.
+start plug --on --no-confirm --auto-quit 40
+if await "$OUT/plug.log" "first frame on screen" 8; then
+    sleep 2
+    "$APP" --probe-spare 16 > "$OUT/spare.log" 2>&1 &
+    SPARE=$!
+    # With the extra monitor present the app must come back on around it.
+    await "$OUT/plug.log" "a display was added or removed; starting again" 8; noticed=$?
+    with_spare=""
+    for _ in $(seq 1 24); do
+        sleep 0.5
+        if [ "$(grep -c "first frame on screen" "$OUT/plug.log")" -ge 2 ]; then
+            with_spare="$(grep ' layout: ' "$OUT/plug.log" | tail -1 | sed -E 's/^\[[0-9:.]+\] //')"
+            break
+        fi
+    done
+    wait "$SPARE"
+    # Pulled out again: the app must notice that too and come back on.
+    without_spare=""
+    for _ in $(seq 1 40); do
+        sleep 0.5
+        if [ "$(grep -c "first frame on screen" "$OUT/plug.log")" -ge 3 ]; then
+            without_spare="$(grep ' layout: ' "$OUT/plug.log" | tail -1 | sed -E 's/^\[[0-9:.]+\] //')"
+            break
+        fi
+    done
+    finish
+    usual="$(displays_in "$BASE")"
+    desktop="$(sed -n 's/.*turning on: .* desktop \([0-9x]*\)pt.*/\1/p' "$OUT/plug.log" | head -1)"
+    # The menu bar belongs on the working desktop, unless an external monitor
+    # had it before: then that monitor keeps it.
+    if echo "$BASE" | tr '|' '\n' | grep -q "builtin main"; then
+        main_mark="other main at (0,0) ${desktop}pt"
+    else
+        main_mark="$(echo "$BASE" | tr '|' '\n' | grep " main at " | sed -E 's/^ *(#[0-9]+ other main at \(0,0\) [0-9x]+pt).*/\1/')"
+    fi
+    main_right=no
+    echo "$with_spare" | grep -q -F "$main_mark" && echo "$without_spare" | grep -q -F "$main_mark" && main_right=yes
+    if [ "$noticed" -eq 0 ] && [ "$(displays_in "$with_spare")" -eq $((usual + 2)) ] && [ "$(displays_in "$without_spare")" -eq $((usual + 1)) ] \
+        && [ "$main_right" = "yes" ] && grep -q "report: state=on" "$OUT/plug.log"; then
+        restored "monitor" && pass "a monitor plugged in and pulled out: re-plans each time and stays on" \
+            "with the extra monitor: $(echo "$with_spare" | cut -c1-200)" \
+            "after it left: $(echo "$without_spare" | cut -c1-200)" \
+            "re-planned $(grep -c "starting again" "$OUT/plug.log") times, retried $(grep -c "trying again" "$OUT/plug.log") times" "$(evidence "$OUT/plug.log" 'report: ')"
+    else
+        fail "a monitor plugged in and pulled out: re-plans each time and stays on" \
+            "noticed: $noticed, displays with the monitor: $(displays_in "$with_spare") (want $((usual + 2))), after it left: $(displays_in "$without_spare") (want $((usual + 1))), main display right both times: $main_right" \
+            "with the extra monitor: $(echo "$with_spare" | cut -c1-260)" "after it left: $(echo "$without_spare" | cut -c1-260)"
+    fi
+else
+    kill "$PID" 2>/dev/null; finish; fail "monitor: never switched on" "$(tail -3 "$OUT/plug.log")"
+fi
+
+# 9. The sibling app's desktop is on: refuse.
+await_layout "$BASE" 10
+"$APP" --probe-spare 9 --sibling > "$OUT/sibling-display.log" 2>&1 &
+SPARE=$!
+sleep 2.5
+START_NOWAIT=1 start sibling --on --no-confirm --auto-quit 4
+finish; wait "$SPARE"
+if grep -q "failed: ScreenSalvage CX is switched on" "$OUT/sibling.log" && grep -q "report: state=off" "$OUT/sibling.log" && ! grep -q "turning on" "$OUT/sibling.log"; then
+    restored "sibling" && pass "refuses to switch on while ScreenSalvage CX has its desktop on" "$(evidence "$OUT/sibling.log" 'failed: ')"
+else
+    fail "refuses to switch on while ScreenSalvage CX has its desktop on" "$(tail -3 "$OUT/sibling.log")"
+fi
+
+# 10. The stop shortcut, and a double press.
+KEY=".build/press-shortcut"
+if [ ! -x "$KEY" ] || [ scripts/tools/press-shortcut.swift -nt "$KEY" ]; then
+    swiftc -O scripts/tools/press-shortcut.swift -o "$KEY" 2> "$OUT/key-build.log" || KEY=""
+fi
+if [ -n "$LOCK_FLAG" ]; then
+    skip "stop shortcut" "the screen is locked, so key presses go to the lock screen"
+elif [ -z "$KEY" ] || ! echo "$probe" | grep -q "accessibility allowed: true"; then
+    skip "stop shortcut" "this terminal cannot post key presses (Accessibility permission)"
+else
+    start keys --on --no-confirm --auto-quit 22
+    if await "$OUT/keys.log" "first frame on screen" 8; then
+        sleep 2
+        pressed="$(python3 -c 'import datetime; print(datetime.datetime.now().strftime("%H:%M:%S.%f")[:-3])')"
+        "$KEY"; await "$OUT/keys.log" "restored: " 4; off=$?
+        began="$(grep -m1 "turning off" "$OUT/keys.log" | sed -E 's/^\[([0-9:.]+)\].*/\1/')"
+        ended="$(grep -m1 "restored: " "$OUT/keys.log" | sed -E 's/^\[([0-9:.]+)\].*/\1/')"
+        timing="$(seconds_between "$pressed" "$began") $(seconds_between "$pressed" "$ended")"
+        quick="$(python3 -c "import sys; a, b = map(float, '$timing'.split()); sys.exit(0 if 0 <= a < 0.5 and a <= b < 2.5 else 1)" && echo yes)"
+        sleep 2.5
+        "$KEY"; sleep 4            # on again
+        ons_before="$(grep -c "turning on" "$OUT/keys.log")"
+        "$KEY"; sleep 0.25; "$KEY"  # double press: must end up off
+        sleep 5
+        ons_after="$(grep -c "turning on" "$OUT/keys.log")"
+        finish
+        if [ "$off" -eq 0 ] && [ "$quick" = "yes" ] && [ "$ons_before" -eq 2 ] && [ "$ons_after" -eq 2 ] && grep -q "report: state=off" "$OUT/keys.log"; then
+            restored "shortcut" && pass "stop shortcut switches off, on, and a double press stays off" \
+                "switching off began ${timing% *} s after the press, the full screen was back after ${timing#* } s" "switched on $ons_after times in all (start, second press); the double press left it off" "$(evidence "$OUT/keys.log" 'report: ')"
+        else
+            fail "stop shortcut" "off seen: $off, timing (began, back): $timing, switch-ons before double press: $ons_before, after: $ons_after" "$(tail -2 "$OUT/keys.log")"
+        fi
+    else
+        kill "$PID" 2>/dev/null; finish; fail "shortcut: never switched on" "$(tail -3 "$OUT/keys.log")"
+    fi
+fi
+
+# 11. A still screen is not mistaken for a dead stream.
+if [ -n "$LOCK_FLAG" ]; then
+    skip "still screen" "the lock screen covers the desktop, so the sign of life cannot be drawn"
+else
+    "$APP" --probe-stream > "$OUT/still.log" 2>&1
+    quiet="$(grep '^t=20s' "$OUT/still.log")"
+    poke="$(grep '^poke after' "$OUT/still.log")"
+    gained="$(echo "$poke" | sed -n 's/.*pictures +\([0-9]*\),.*/\1/p')"
+    after="$(echo "$poke" | sed -n 's/.*silent for=\([0-9.]*\)s.*/\1/p')"
+    hush="$(echo "$poke" | sed -n 's/^poke after \([0-9.]*\)s of quiet.*/\1/p')"
+    if [ -n "$gained" ] && [ "$gained" -gt 0 ] && python3 -c "import sys; sys.exit(0 if float('$hush') > 5 and float('$after') < 1.0 else 1)"; then
+        pass "a still screen goes quiet, and a sign-of-life request brings a picture" "$quiet" "$poke"
+    else
+        fail "a still screen answers a sign-of-life request" "$(tail -3 "$OUT/still.log")"
+    fi
+fi
+
+# 12. The displays fall asleep by themselves and wake again. Only behind the
+# lock screen: there they sleep within a minute, and nothing here may put them
+# to sleep while somebody is using the Mac.
+if [ -n "$LOCK_FLAG" ]; then
+    start nap --on --no-confirm --auto-quit 260
+    if await "$OUT/nap.log" "first frame on screen" 15; then
+        kill "$AWAKE" 2>/dev/null
+        slept=""
+        for _ in $(seq 1 75); do
+            "$APP" --probe 2>/dev/null | grep -q "displays asleep: true" && { slept=yes; break; }
+            sleep 2
+        done
+        if [ -n "$slept" ]; then
+            await "$OUT/nap.log" "turning off \(sleeping\)" 12
+            sleep 15
+            caffeinate -d -u -t 300 &
+            AWAKE=$!
+            back=""
+            for _ in $(seq 1 60); do
+                [ "$(grep -c "first frame on screen" "$OUT/nap.log")" -ge 2 ] && { back=yes; break; }
+                sleep 0.5
+            done
+            sleep 3
+            alive=no; kill -0 "$PID" 2>/dev/null && alive=yes
+            kill -TERM "$PID" 2>/dev/null; finish 10
+            # On again after the sleep, with no failure counted and nothing after the last picture but the quit.
+            last="$(grep -E "first frame on screen|turning off|failed:" "$OUT/nap.log" | grep -v "turning off (quit)" | tail -1)"
+            if [ -n "$back" ] && [ "$alive" = "yes" ] && grep -q "turning off (sleeping)" "$OUT/nap.log" && ! grep -q -E "trying again|failed:" "$OUT/nap.log" && echo "$last" | grep -q "first frame on screen"; then
+                restored "nap" && pass "displays fall asleep and wake: off without a failure, on again" \
+                    "$(evidence "$OUT/nap.log" 'turning off \(sleeping\)')" \
+                    "pictures started: $(grep -c "first frame on screen" "$OUT/nap.log") times, failures counted: $(grep -c "failed:" "$OUT/nap.log")" \
+                    "$(grep "turning on" "$OUT/nap.log" | tail -1 | sed -E 's/^\[([0-9:.]+)\].*/switched on again at \1/')"
+            else
+                fail "displays fall asleep and wake" "$(tail -6 "$OUT/nap.log" | cut -c1-160)"
+            fi
+        else
+            caffeinate -d -u -t 300 &
+            AWAKE=$!
+            kill -TERM "$PID" 2>/dev/null; finish
+            skip "display sleep" "the displays did not fall asleep within 150 s"
+        fi
+    else
+        kill "$PID" 2>/dev/null; finish; fail "nap: never switched on" "$(tail -3 "$OUT/nap.log")"
+    fi
+fi
+
+restored "end of run" >/dev/null
+say
+say "passed $PASS, failed $FAIL, skipped $SKIP"
+say "Final layout: $(layout)"
+[ "$FAIL" -eq 0 ]

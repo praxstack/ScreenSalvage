@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ScreenSalvage: use the part of your MacBook screen that still works</title>
+<meta name="description" content="A free Mac app for a MacBook with a damaged screen. Frame the part that still works and macOS keeps the whole desktop inside it.">
+<meta property="og:title" content="ScreenSalvage">
+<meta property="og:description" content="Frame the part of a damaged MacBook screen that still works. macOS keeps the whole desktop inside it.">
+<meta property="og:image" content="https://praxstack.github.io/ScreenSalvage/icon.png">
+<link rel="icon" href="icon.png">
+<style>
+  :root {
+    --void: #0b0c0f;        /* the dead part of a panel */
+    --bezel: #15171c;
+    --line: rgba(255, 255, 255, 0.09);
+    --line-strong: rgba(255, 255, 255, 0.16);
+    --ink: #f1efe9;
+    --ink-2: #b9b7b0;
+    --ink-3: #8f8d86;
+    --amber: #ffbd38;       /* the crop frame */
+    --amber-ink: #1d1503;
+    --desk-top: #4a5670;
+    --desk-bottom: #2a3040;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Arial, sans-serif;
+    --glide: cubic-bezier(0.77, 0, 0.175, 1);
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-font-smoothing: antialiased; background: var(--void); }
+  body { margin: 0; color: var(--ink); font: 16px/1.55 var(--sans); }
+  a { color: inherit; }
+  .wrap { max-width: 1040px; margin: 0 auto; padding: 0 24px; }
+
+  header { display: flex; align-items: center; justify-content: space-between; padding: 20px 0; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; letter-spacing: -0.01em; text-decoration: none; }
+  .brand img { width: 28px; height: 28px; }
+  header nav a { color: var(--ink-2); font-size: 14px; text-decoration: none; margin-left: 20px; padding: 12px 0; display: inline-block; }
+  header nav a:hover { color: var(--ink); }
+
+  .hero { padding: 40px 0 24px; }
+  .eyebrow { font: 500 12px/1 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--amber); }
+  h1 { font-size: clamp(34px, 5.4vw, 56px); line-height: 1.04; letter-spacing: -0.03em; font-weight: 650; margin: 16px 0; max-width: 16ch; text-wrap: balance; }
+  .lede { font-size: 18px; color: var(--ink-2); max-width: 54ch; margin: 0 0 28px; text-wrap: pretty; }
+  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
+  .button { display: inline-flex; align-items: center; height: 44px; padding: 0 20px; border-radius: 10px; background: var(--amber); color: var(--amber-ink); font-weight: 600; text-decoration: none; transition: transform 120ms cubic-bezier(0.23, 1, 0.32, 1); }
+  .button:active { transform: scale(0.97); }
+  .button:focus-visible, .ghost:focus-visible, .chip:focus-visible, .frame:focus-visible, nav a:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+  .ghost { color: var(--ink-2); text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 4px; padding: 10px 0; }
+  .ghost:hover { color: var(--ink); }
+  .fine { font: 12px/1.5 var(--mono); color: var(--ink-3); margin-top: 14px; }
+
+  /* The demo: a panel with a dead strip, and the frame you drag. */
+  .stage { margin: 40px 0 8px; }
+  .lid { background: var(--bezel); border: 1px solid var(--line); border-radius: 18px; padding: 12px; }
+  .panel { position: relative; aspect-ratio: 2880 / 1864; border-radius: 8px; overflow: hidden; background: #111318; touch-action: none; user-select: none; -webkit-user-select: none; }
+  .dead { position: absolute; background-color: #040506; background-image: repeating-linear-gradient(135deg, rgba(255,255,255,0.05) 0 5px, transparent 5px 20px); transition: left 420ms var(--glide), top 420ms var(--glide), width 420ms var(--glide), height 420ms var(--glide); }
+  .frame { position: absolute; border: 2px solid var(--amber); cursor: move; }
+  .frame.settle { transition: left 420ms var(--glide), top 420ms var(--glide), width 420ms var(--glide), height 420ms var(--glide); }
+  .desk { position: absolute; inset: 0; overflow: hidden; background: linear-gradient(var(--desk-top), var(--desk-bottom)); }
+  .menubar { position: absolute; left: 0; right: 0; top: 0; height: 7%; min-height: 9px; max-height: 18px; background: rgba(255,255,255,0.16); display: flex; align-items: center; gap: 4%; padding: 0 3%; }
+  .menubar i { display: block; height: 28%; min-height: 2px; border-radius: 2px; background: rgba(255,255,255,0.55); width: 6%; }
+  .menubar i:last-child { margin-left: auto; width: 9%; }
+  .win { position: absolute; border-radius: 4px; background: rgba(12, 14, 19, 0.72); border: 1px solid rgba(255,255,255,0.14); }
+  .win::before { content: ""; position: absolute; left: 6%; top: 9%; width: 26%; height: 5%; min-height: 2px; border-radius: 2px; background: rgba(255,255,255,0.4); }
+  .win.a { left: 6%; top: 17%; width: 52%; height: 56%; }
+  .win.b { left: 44%; top: 30%; width: 48%; height: 46%; background: rgba(241, 239, 233, 0.9); }
+  .win.b::before { background: rgba(0,0,0,0.45); }
+  .dock { position: absolute; left: 50%; bottom: 4%; transform: translateX(-50%); width: 34%; height: 9%; min-height: 8px; border-radius: 6px; background: rgba(255,255,255,0.22); }
+  .handle { position: absolute; width: 44px; height: 44px; margin: -22px; }
+  .handle::after { content: ""; position: absolute; }
+  .handle.nw { left: 0; top: 0; cursor: nwse-resize; } .handle.ne { left: 100%; top: 0; cursor: nesw-resize; }
+  .handle.sw { left: 0; top: 100%; cursor: nesw-resize; } .handle.se { left: 100%; top: 100%; cursor: nwse-resize; }
+  .handle.nw::after { border-left: 5px solid var(--amber); border-top: 5px solid var(--amber); inset: 19px 9px 9px 19px; }
+  .handle.ne::after { border-right: 5px solid var(--amber); border-top: 5px solid var(--amber); inset: 19px 19px 9px 9px; }
+  .handle.sw::after { border-left: 5px solid var(--amber); border-bottom: 5px solid var(--amber); inset: 9px 9px 19px 19px; }
+  .handle.se::after { border-right: 5px solid var(--amber); border-bottom: 5px solid var(--amber); inset: 9px 19px 19px 9px; }
+  .under { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; }
+  .readout { font: 12px/1.4 var(--mono); color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .readout b { color: var(--amber); font-weight: 500; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip { font: 12px/1 var(--mono); color: var(--ink-2); background: none; border: 1px solid var(--line-strong); border-radius: 999px; padding: 0 14px; height: 36px; cursor: pointer; }
+  .chip[aria-pressed="true"] { color: var(--amber-ink); background: var(--amber); border-color: var(--amber); }
+  .hint { color: var(--ink-3); font-size: 14px; margin: 10px 0 0; }
+
+  section { padding: 56px 0 0; }
+  h2 { font-size: 24px; letter-spacing: -0.02em; font-weight: 620; margin: 0 0 20px; }
+  .steps { display: grid; grid-template-columns: repeat(3, 1fr); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+  .steps div { padding: 22px 22px 24px 0; }
+  .steps div + div { padding-left: 22px; border-left: 1px solid var(--line); }
+  .steps .n { font: 500 12px/1 var(--mono); color: var(--amber); }
+  .steps h3 { font-size: 16px; margin: 12px 0 6px; font-weight: 600; }
+  .steps p { margin: 0; color: var(--ink-2); font-size: 15px; }
+  kbd { font: 12px/1 var(--mono); padding: 3px 6px; border: 1px solid var(--line-strong); border-radius: 5px; color: var(--ink); white-space: nowrap; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 15px; }
+  th, td { text-align: left; vertical-align: top; padding: 12px 16px 12px 0; border-top: 1px solid var(--line); }
+  th { width: 34%; font-weight: 550; color: var(--ink); }
+  td { color: var(--ink-2); }
+  tr:last-child th, tr:last-child td { border-bottom: 1px solid var(--line); }
+
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; }
+  .two li { color: var(--ink-2); font-size: 15px; margin-bottom: 8px; }
+  .two ul, .two ol { padding-left: 20px; margin: 0; }
+
+  footer { margin-top: 64px; padding: 24px 0 48px; border-top: 1px solid var(--line); color: var(--ink-3); font-size: 13px; display: flex; flex-wrap: wrap; gap: 8px 24px; justify-content: space-between; }
+
+  @media (max-width: 720px) {
+    .steps { grid-template-columns: 1fr; }
+    .steps div, .steps div + div { padding: 18px 0; border-left: 0; }
+    .steps div + div { border-top: 1px solid var(--line); }
+    .two { grid-template-columns: 1fr; gap: 32px; }
+    th { width: 42%; }
+    .hero { padding-top: 20px; }
+    .lid { padding: 8px; border-radius: 14px; }
+    header nav a:first-child { display: none; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .dead, .frame.settle, .button { transition: none; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <a class="brand" href="./"><img src="icon.png" alt="" width="28" height="28">ScreenSalvage</a>
+    <nav><a href="#survives">What it survives</a><a href="https://github.com/praxstack/ScreenSalvage">Source</a></nav>
+  </header>
+
+  <main>
+    <div class="hero">
+      <div class="eyebrow">Free Mac app for a damaged screen</div>
+      <h1>Use the part of your screen that still works.</h1>
+      <p class="lede">Part of your MacBook's screen is black. Drag a frame around the rest, the way you crop a photo, and macOS keeps the whole desktop inside it: menu bar, Dock, windows and full-screen apps.</p>
+      <div class="actions">
+        <a class="button" href="https://github.com/praxstack/ScreenSalvage/releases/latest/download/ScreenSalvage.dmg">Download for Mac</a>
+        <a class="ghost" href="https://github.com/praxstack/ScreenSalvage">Read the source</a>
+      </div>
+      <div class="fine">macOS 15 or later · Apple silicon and Intel · MIT licence · nothing leaves your Mac</div>
+    </div>
+
+    <div class="stage">
+      <div class="lid">
+        <div class="panel" id="panel">
+          <div class="dead" id="dead1"></div>
+          <div class="dead" id="dead2"></div>
+          <div class="frame" id="frame" tabindex="0" role="group" aria-label="Crop frame on a model of a damaged laptop screen. Arrow keys move it, Shift and arrow keys resize it.">
+            <div class="desk"><div class="menubar"><i></i><i></i><i></i><i></i></div><div class="win a"></div><div class="win b"></div><div class="dock"></div></div>
+            <div class="handle nw" data-h="nw"></div><div class="handle ne" data-h="ne"></div><div class="handle sw" data-h="sw"></div><div class="handle se" data-h="se"></div>
+          </div>
+        </div>
+      </div>
+      <div class="under">
+        <div class="readout" id="readout" aria-live="polite"></div>
+        <div class="chips" role="group" aria-label="Where the damage is">
+          <button class="chip" data-damage="left-bottom" aria-pressed="true">Left and bottom</button>
+          <button class="chip" data-damage="right" aria-pressed="false">Right strip</button>
+          <button class="chip" data-damage="top-corner" aria-pressed="false">Top corner</button>
+        </div>
+      </div>
+      <p class="hint">Try it: drag a corner of the amber frame, or drag inside it. The real setup is this one step.</p>
+    </div>
+
+    <section>
+      <h2>Three steps, once</h2>
+      <div class="steps">
+        <div><div class="n">01</div><h3>Frame the working area</h3><p>The crop screen covers the display. Drag the frame over the part you can still see. A model desktop inside it shows where the menu bar and Dock will sit.</p></div>
+        <div><div class="n">02</div><h3>Say you can see it</h3><p>The desktop moves into the frame and a box asks if you can see all of it. If nobody answers in 15 seconds, the Mac goes back to its full screen.</p></div>
+        <div><div class="n">03</div><h3>Carry on</h3><p>It starts at login from then on. <kbd>⌃ ⌥ ⌘ Esc</kbd> switches it off or on from anywhere, even when you cannot see the screen.</p></div>
+      </div>
+    </section>
+
+    <section id="survives">
+      <h2>What it survives</h2>
+      <table>
+        <tr><th>Restart, shutdown, power cut</th><td>It starts again when you log in and switches the working area back on.</td></tr>
+        <tr><th>The app crashes or is killed</th><td>macOS puts the full screen back at once. The app is started again within ten seconds.</td></tr>
+        <tr><th>The app freezes</th><td>A watchdog notices after 15 seconds and ends it, which leads to the row above.</td></tr>
+        <tr><th>Sleep and lock</th><td>It steps aside for the lock screen and comes back when you unlock.</td></tr>
+        <tr><th>A monitor is plugged in or out</th><td>It plans the layout again around the displays that are there.</td></tr>
+        <tr><th>It keeps failing</th><td>After three bad stops in ten minutes it stays off and says so, so the screens do not keep flipping.</td></tr>
+      </table>
+    </section>
+
+    <section>
+      <div class="two">
+        <div>
+          <h2>Opening it the first time</h2>
+          <ol>
+            <li>Open the download and drag ScreenSalvage into Applications.</li>
+            <li>Open it. macOS refuses, because the download is not signed with a paid Apple developer account.</li>
+            <li>Go to System Settings, Privacy &amp; Security, find the line about ScreenSalvage and press Open Anyway. You do this once.</li>
+            <li>Allow Screen Recording when asked. The app needs it to draw the desktop inside the frame. Accessibility is optional and lets it move windows that were already open.</li>
+          </ol>
+        </div>
+        <div>
+          <h2>What it cannot do</h2>
+          <ul>
+            <li>The login window and the lock screen use the full panel. macOS draws them before any app runs.</li>
+            <li>macOS shows its screen recording indicator while it is on, and asks now and then whether to keep allowing it.</li>
+            <li>Copy-protected video may show as a black rectangle. Play it on an external monitor, or switch off for the film.</li>
+            <li>It relies on a part of macOS that Apple does not document. A future macOS could break it.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <span>MIT licence. The virtual display idea follows <a href="https://github.com/Stengo/DeskPad">DeskPad</a>.</span>
+    <span><a href="https://github.com/praxstack/ScreenSalvage">github.com/praxstack/ScreenSalvage</a></span>
+  </footer>
+</div>
+
+<script>
+(() => {
+  const PX = { w: 2880, h: 1864 };           // a 15-inch MacBook Air panel
+  const MIN = { w: 900, h: 600 };
+  const panel = document.getElementById("panel");
+  const frame = document.getElementById("frame");
+  const readout = document.getElementById("readout");
+  const dead = [document.getElementById("dead1"), document.getElementById("dead2")];
+  // Each preset: the dead rectangles, and the frame that fits what is left.
+  // All in panel pixels: left, top, right, bottom.
+  const presets = {
+    "left-bottom": { dead: [[0, 0, 336, 1864], [0, 1304, 2880, 1864]], frame: [336, 64, 2880, 1304] },
+    "right":       { dead: [[2300, 0, 2880, 1864], [2880, 1864, 2880, 1864]], frame: [0, 64, 2300, 1864] },
+    "top-corner":  { dead: [[0, 0, 1100, 520], [0, 0, 0, 0]], frame: [0, 520, 2880, 1864] },
+  };
+  let box = presets["left-bottom"].frame.slice();
+
+  const pct = (v, total) => (v / total * 100) + "%";
+  function paint() {
+    frame.style.left = pct(box[0], PX.w);
+    frame.style.top = pct(box[1], PX.h);
+    frame.style.width = pct(box[2] - box[0], PX.w);
+    frame.style.height = pct(box[3] - box[1], PX.h);
+    const w = Math.round(box[2] - box[0]), h = Math.round(box[3] - box[1]);
+    readout.innerHTML = "working area <b>" + w + " × " + h + "</b> px · desktop <b>" + Math.round(w / 2) + " × " + Math.round(h / 2) + "</b> pt";
+  }
+  function choose(name, settle) {
+    presets[name].dead.forEach((d, i) => {
+      dead[i].style.left = pct(d[0], PX.w);
+      dead[i].style.top = pct(d[1], PX.h);
+      dead[i].style.width = pct(d[2] - d[0], PX.w);
+      dead[i].style.height = pct(d[3] - d[1], PX.h);
+    });
+    box = presets[name].frame.slice();
+    frame.classList.toggle("settle", settle);
+    paint();
+    document.querySelectorAll(".chip").forEach(c => c.setAttribute("aria-pressed", String(c.dataset.damage === name)));
+  }
+  document.querySelectorAll(".chip").forEach(c => c.addEventListener("click", () => choose(c.dataset.damage, true)));
+
+  let drag = null;
+  frame.addEventListener("pointerdown", e => {
+    const rect = panel.getBoundingClientRect();
+    drag = { h: e.target.dataset.h || "move", x: e.clientX, y: e.clientY, box: box.slice(), k: PX.w / rect.width };
+    frame.classList.remove("settle");
+    frame.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  });
+  frame.addEventListener("pointermove", e => {
+    if (!drag) return;
+    const dx = (e.clientX - drag.x) * drag.k, dy = (e.clientY - drag.y) * drag.k, b = drag.box;
+    if (drag.h === "move") {
+      const w = b[2] - b[0], h = b[3] - b[1];
+      const x = Math.max(0, Math.min(b[0] + dx, PX.w - w)), y = Math.max(0, Math.min(b[1] + dy, PX.h - h));
+      box = [x, y, x + w, y + h];
+    } else {
+      box = b.slice();
+      if (drag.h.includes("w")) box[0] = Math.max(0, Math.min(b[0] + dx, b[2] - MIN.w));
+      if (drag.h.includes("e")) box[2] = Math.min(PX.w, Math.max(b[2] + dx, b[0] + MIN.w));
+      if (drag.h.includes("n")) box[1] = Math.max(0, Math.min(b[1] + dy, b[3] - MIN.h));
+      if (drag.h.includes("s")) box[3] = Math.min(PX.h, Math.max(b[3] + dy, b[1] + MIN.h));
+    }
+    paint();
+  });
+  const end = () => { drag = null; };
+  frame.addEventListener("pointerup", end);
+  frame.addEventListener("pointercancel", end);
+  frame.addEventListener("keydown", e => {
+    const step = { ArrowLeft: [-40, 0], ArrowRight: [40, 0], ArrowUp: [0, -40], ArrowDown: [0, 40] }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    frame.classList.remove("settle");
+    const w = box[2] - box[0], h = box[3] - box[1];
+    if (e.shiftKey) {
+      box[2] = Math.min(PX.w, Math.max(box[2] + step[0], box[0] + MIN.w));
+      box[3] = Math.min(PX.h, Math.max(box[3] + step[1], box[1] + MIN.h));
+    } else {
+      box[0] = Math.max(0, Math.min(box[0] + step[0], PX.w - w));
+      box[1] = Math.max(0, Math.min(box[1] + step[1], PX.h - h));
+      box[2] = box[0] + w;
+      box[3] = box[1] + h;
+    }
+    paint();
+  });
+  choose("left-bottom", false);
+})();
+</script>
+</body>
+</html>
