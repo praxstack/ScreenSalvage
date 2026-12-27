@@ -394,4 +394,43 @@ final class BaselineTests: XCTestCase {
         let baseline = Baseline.afterChange(current: midChange, home: home)
         XCTAssertEqual(baseline.others, [DisplayBox(id: 7, frame: CGRect(x: 1440, y: 0, width: 1280, height: 720))])
     }
+
+    // MARK: Camera gap
+
+    private let air15 = PixelSize(width: 2880, height: 1864)
+
+    func testTheCameraSpanIsGivenInDesktopPoints() {
+        // 15-inch Air: housing 1284...1596 px, working area starts 38 px in, 2842 px shown as 1894 pt.
+        let span = CameraGap.span(housing: 1284...1596, stripHeight: 64, panel: air15, margins: Margins(left: 38, bottom: 160), desktopWidth: 1894, cushion: 0)
+        XCTAssertEqual(span!.lowerBound, 1246.0 / 1.5005, accuracy: 0.5)
+        XCTAssertEqual(span!.upperBound, 1558.0 / 1.5005, accuracy: 0.5)
+    }
+
+    func testNoCameraSpanWhenTheWorkingAreaStartsBelowTheCamera() {
+        XCTAssertNil(CameraGap.span(housing: 1284...1596, stripHeight: 64, panel: air15, margins: Margins(left: 38, top: 64, bottom: 160), desktopWidth: 1894))
+    }
+
+    func testNoCameraSpanWhenTheWorkingAreaLiesBesideTheCamera() {
+        XCTAssertNil(CameraGap.span(housing: 1284...1596, stripHeight: 64, panel: air15, margins: Margins(left: 1700), desktopWidth: 780))
+    }
+
+    func testNoCameraSpanOnAPanelWithoutACamera() {
+        XCTAssertNil(CameraGap.span(housing: 1284...1596, stripHeight: 0, panel: air15, margins: Margins(), desktopWidth: 1920))
+    }
+
+    func testACameraHalfInsideTheWorkingAreaIsCutAtItsEdge() {
+        let span = CameraGap.span(housing: 1284...1596, stripHeight: 64, panel: air15, margins: Margins(left: 1400), desktopWidth: 740, cushion: 0)
+        XCTAssertEqual(span!.lowerBound, 0)
+        XCTAssertEqual(span!.upperBound, 196.0 / 2.0, accuracy: 0.5)
+    }
+
+    func testTheEmptyItemIsWidenedToReachTheCamerasLeftEdge() {
+        // Its right edge is 800 pt from the right of a 1894 pt desktop: at 1094 pt, past the camera's end at 1043.
+        XCTAssertEqual(CameraGap.step(rightGap: 800, desktopWidth: 1894, span: 827...1043), .widen(to: 267))
+    }
+
+    func testTheEmptyItemMovesRightWhenIconsReachUnderTheCamera() {
+        // Its right edge is at 944 pt, under the camera: 99 pt too far left.
+        XCTAssertEqual(CameraGap.step(rightGap: 950, desktopWidth: 1894, span: 827...1043), .moveRight(by: 99))
+    }
 }

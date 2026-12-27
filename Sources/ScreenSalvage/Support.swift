@@ -140,6 +140,13 @@ final class Settings {
         set { defaults.set(newValue, forKey: "confirmedSignature") }
     }
 
+    /// Whether menu bar icons are kept out from behind the camera. On unless
+    /// the person switches it off.
+    var keepCameraClear: Bool {
+        get { defaults.object(forKey: "keepCameraClear") == nil ? true : defaults.bool(forKey: "keepCameraClear") }
+        set { defaults.set(newValue, forKey: "keepCameraClear") }
+    }
+
     /// Set once the Accessibility permission has been offered in the setup panel.
     var offeredAccessibility: Bool {
         get { defaults.bool(forKey: "offeredAccessibility") }

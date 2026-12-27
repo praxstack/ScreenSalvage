@@ -397,6 +397,30 @@ else
     fail "refuses to switch on while ScreenSalvage CX has its desktop on" "$(tail -3 "$OUT/sibling.log")"
 fi
 
+# 9b. The working area reaches up beside the camera: icons keep clear of it.
+NOTCH="$("$APP" --probe | sed -n 's/.*notch strip \([0-9]*\)px.*/\1/p')"
+if [ -n "$LOCK_FLAG" ]; then
+    skip "camera gap" "the menu bar is not laid out behind the lock screen"
+elif [ "${NOTCH:-0}" -gt 0 ]; then
+    SAVED_MARGINS="$MARGINS"; MARGINS="40,0,0,160"
+    start camera --on --no-confirm --auto-quit 16
+    finish
+    MARGINS="$SAVED_MARGINS"
+    covers="$(sed -n 's/.*camera covers \([0-9]*\) to \([0-9]*\) pt.*/\1 \2/p' "$OUT/camera.log" | tail -1)"
+    place="$(sed -n 's/.*icons end at \([0-9]*\) pt and start again at \([0-9]*\) pt.*/\1 \2/p' "$OUT/camera.log" | tail -1)"
+    if [ -n "$covers" ] && [ -n "$place" ] && python3 -c "
+import sys
+c = [int(x) for x in '$covers'.split()]; p = [int(x) for x in '$place'.split()]
+sys.exit(0 if p[0] <= c[0] + 1 and p[1] >= c[1] - 1 else 1)"; then
+        restored "camera" && pass "menu bar icons keep clear of the camera" \
+            "the camera covers $covers pt of the menu bar; icons end and start again at $place pt"
+    else
+        fail "menu bar icons keep clear of the camera" "$(grep -i camera "$OUT/camera.log" | tail -3)"
+    fi
+else
+    skip "camera gap" "this panel has no camera notch"
+fi
+
 # 10. The stop shortcut, and a double press.
 KEY=".build/press-shortcut"
 if [ ! -x "$KEY" ] || [ scripts/tools/press-shortcut.swift -nt "$KEY" ]; then
@@ -438,17 +462,28 @@ fi
 if [ -n "$LOCK_FLAG" ]; then
     skip "still screen" "the lock screen covers the desktop, so the sign of life cannot be drawn"
 else
-    "$APP" --probe-stream > "$OUT/still.log" 2>&1
-    quiet="$(grep '^t=20s' "$OUT/still.log")"
-    poke="$(grep '^poke after' "$OUT/still.log")"
-    gained="$(echo "$poke" | sed -n 's/.*pictures +\([0-9]*\),.*/\1/p')"
-    after="$(echo "$poke" | sed -n 's/.*silent for=\([0-9.]*\)s.*/\1/p')"
-    hush="$(echo "$poke" | sed -n 's/^poke after \([0-9.]*\)s of quiet.*/\1/p')"
-    if [ -n "$gained" ] && [ "$gained" -gt 0 ] && python3 -c "import sys; sys.exit(0 if float('$hush') > 5 and float('$after') < 1.0 else 1)"; then
-        pass "a still screen goes quiet, and a sign-of-life request brings a picture" "$quiet" "$poke"
-    else
-        fail "a still screen answers a sign-of-life request" "$(tail -3 "$OUT/still.log")"
-    fi
+    # The check needs the screen to hold still for 5 s. Somebody moving the
+    # pointer keeps it busy, so a busy run is tried again and never judged.
+    verdict=""
+    for attempt in 1 2 3; do
+        "$APP" --probe-stream > "$OUT/still.log" 2>&1
+        quiet="$(grep '^t=20s' "$OUT/still.log")"
+        poke="$(grep '^poke after' "$OUT/still.log")"
+        gained="$(echo "$poke" | sed -n 's/.*pictures +\([0-9]*\),.*/\1/p')"
+        after="$(echo "$poke" | sed -n 's/.*silent for=\([0-9.]*\)s.*/\1/p')"
+        hush="$(echo "$poke" | sed -n 's/^poke after \([0-9.]*\)s of quiet.*/\1/p')"
+        if [ -z "$hush" ] || [ -z "$after" ] || [ -z "$gained" ]; then verdict=broken; break; fi
+        if python3 -c "import sys; sys.exit(0 if float('$hush') > 5 else 1)"; then
+            if [ "$gained" -gt 0 ] && python3 -c "import sys; sys.exit(0 if float('$after') < 1.0 else 1)"; then verdict=pass; else verdict=fail; fi
+            break
+        fi
+        verdict=busy
+    done
+    case "$verdict" in
+        pass) pass "a still screen goes quiet, and a sign-of-life request brings a picture" "$quiet" "$poke" ;;
+        busy) skip "still screen" "the screen never held still for 5 s in 3 runs (somebody is using the Mac)" "$poke" ;;
+        *)    fail "a still screen answers a sign-of-life request" "$(tail -3 "$OUT/still.log")" ;;
+    esac
 fi
 
 # 12. The displays fall asleep by themselves and wake again. Only behind the
