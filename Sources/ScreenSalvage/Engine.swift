@@ -332,6 +332,8 @@ final class SalvageSession {
     private var retryNotBefore: Date?
     /// Told whenever the screen starts or stops depending on this app.
     var onDependence: ((Bool) -> Void)?
+    /// Told when switching off begins, before the screens are put back.
+    var onTeardown: (() -> Void)?
     /// How often switching on has waited for an earlier desktop to close.
     private var closingWaits = 0
     private var heldOffFor = ""
@@ -1122,6 +1124,7 @@ final class SalvageSession {
         // takes the session for a working one.
         state = .off
         layout = nil
+        onTeardown?()
         // A window move still in flight must not touch the restored layout.
         gatherToken?.cancel()
         gatherToken = nil

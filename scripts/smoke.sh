@@ -3,6 +3,9 @@
 # prints the evidence it relied on, and leaves the normal layout behind.
 #
 #   scripts/smoke.sh            checks on the build in build/
+#   SMOKE_ONLY="camera keys" scripts/smoke.sh   only the checks named
+#                               (on revert lock retry giveup kill9 hang plug
+#                               sibling camera keys still nap)
 #   scripts/smoke.sh --agent    checks on the installed app and its launchd agent
 #
 # The first form needs no ScreenSalvage copy to be running. Settings used by
@@ -81,6 +84,9 @@ gap = (b - a).total_seconds()
 print(f"{gap + 86400 if gap < -1 else gap:.2f}")
 PY
 }
+
+# True when this check was asked for: all of them unless SMOKE_ONLY names some.
+want() { [ -z "${SMOKE_ONLY:-}" ] && return 0; case " $SMOKE_ONLY " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 
 displays_in() { echo "$1" | tr '|' '\n' | grep -c .; }
 
@@ -221,6 +227,7 @@ say "Logs: $OUT"
 say
 
 # 1. On, picture, off.
+if want on; then
 start on --on --no-confirm --auto-quit 6
 finish
 if grep -q "first frame on screen" "$OUT/on.log" && grep -q "report: state=on" "$OUT/on.log"; then
@@ -229,8 +236,10 @@ if grep -q "first frame on screen" "$OUT/on.log" && grep -q "report: state=on" "
 else
     fail "switches on and shows a picture" "$(tail -3 "$OUT/on.log")"
 fi
+fi # on
 
 # 2. Nobody confirms: back to the full screen.
+if want revert; then
 start revert --on --confirm-seconds 3 --auto-quit 10
 finish
 if grep -q "layout not confirmed; going back to the full screen" "$OUT/revert.log" && grep -q "report: state=off" "$OUT/revert.log"; then
@@ -239,8 +248,10 @@ if grep -q "layout not confirmed; going back to the full screen" "$OUT/revert.lo
 else
     fail "goes back by itself when nobody confirms" "$(tail -3 "$OUT/revert.log")"
 fi
+fi # revert
 
 # 3. Lock and unlock (stand-in signals).
+if want lock; then
 start lock --on --no-confirm --auto-quit 16
 if await "$OUT/lock.log" "first frame on screen" 8; then
     kill -USR1 "$PID"; await "$OUT/lock.log" "turning off \(screen locked\)" 4; locked=$?
@@ -257,8 +268,10 @@ if await "$OUT/lock.log" "first frame on screen" 8; then
 else
     kill "$PID" 2>/dev/null; finish; fail "lock: never switched on" "$(tail -3 "$OUT/lock.log")"
 fi
+fi # lock
 
 # 4. A switch-on that fails twice is tried again.
+if want retry; then
 start retry --on --no-confirm --fail-first 2 --auto-quit 24
 finish
 tries="$(grep -c "trying again in" "$OUT/retry.log")"
@@ -287,8 +300,10 @@ if [ "$tries" -eq 2 ] && [ "$(echo $gaps | wc -w | tr -d ' ')" -eq 2 ] && [ "$ke
 else
     fail "two failed starts, then on at the third try" "retries: $tries, waits (asked:measured): $gaps" "$(tail -3 "$OUT/retry.log")"
 fi
+fi # retry
 
 # 5. Three failures: gives up and says so.
+if want giveup; then
 start giveup --on --no-confirm --fail-first 3 --auto-quit 22
 finish
 failures="$(grep -c "failed: " "$OUT/giveup.log")"
@@ -297,8 +312,10 @@ if [ "$failures" -eq 3 ] && grep "report: state=off" "$OUT/giveup.log" | grep -q
 else
     fail "three failed starts: stops trying and reports" "failures: $failures" "$(tail -3 "$OUT/giveup.log")"
 fi
+fi # giveup
 
 # 6. Killed outright: macOS puts the layout back.
+if want kill9; then
 start kill9 --on --no-confirm --auto-quit 30
 if await "$OUT/kill9.log" "first frame on screen" 8; then
     during="$(layout)"
@@ -312,8 +329,10 @@ if await "$OUT/kill9.log" "first frame on screen" 8; then
 else
     kill "$PID" 2>/dev/null; finish; fail "kill -9: never switched on" "$(tail -3 "$OUT/kill9.log")"
 fi
+fi # kill9
 
 # 7. Main thread hangs: the app ends itself.
+if want hang; then
 start hang --on --no-confirm --auto-quit 60
 if await "$OUT/hang.log" "first frame on screen" 8; then
     sleep 2
@@ -330,8 +349,10 @@ if await "$OUT/hang.log" "first frame on screen" 8; then
 else
     kill "$PID" 2>/dev/null; finish; fail "hang: never switched on" "$(tail -3 "$OUT/hang.log")"
 fi
+fi # hang
 
 # 8. A monitor appears and disappears while on.
+if want plug; then
 start plug --on --no-confirm --auto-quit 40
 if await "$OUT/plug.log" "first frame on screen" 8; then
     sleep 2
@@ -383,8 +404,10 @@ if await "$OUT/plug.log" "first frame on screen" 8; then
 else
     kill "$PID" 2>/dev/null; finish; fail "monitor: never switched on" "$(tail -3 "$OUT/plug.log")"
 fi
+fi # plug
 
 # 9. The sibling app's desktop is on: refuse.
+if want sibling; then
 await_layout "$BASE" 10
 "$APP" --probe-spare 9 --sibling > "$OUT/sibling-display.log" 2>&1 &
 SPARE=$!
@@ -396,8 +419,74 @@ if grep -q "failed: ScreenSalvage CX is switched on" "$OUT/sibling.log" && grep 
 else
     fail "refuses to switch on while ScreenSalvage CX has its desktop on" "$(tail -3 "$OUT/sibling.log")"
 fi
+fi # sibling
+
+# 9b. The working area reaches up beside the camera: icons keep clear of it.
+if want camera; then
+NOTCH="$("$APP" --probe | sed -n 's/.*notch strip \([0-9]*\)px.*/\1/p')"
+if [ -n "$LOCK_FLAG" ]; then
+    skip "camera gap" "the menu bar is not laid out behind the lock screen"
+elif [ "${NOTCH:-0}" -gt 0 ]; then
+    SAVED_MARGINS="$MARGINS"; MARGINS="40,0,0,160"
+    ICONS=".build/menu-bar-icons"
+    if [ ! -x "$ICONS" ] || [ scripts/tools/menu-bar-icons.swift -nt "$ICONS" ]; then
+        swiftc -O scripts/tools/menu-bar-icons.swift -o "$ICONS" 2> "$OUT/icons-build.log" || ICONS=""
+    fi
+    real_place="$(defaults read local.screensalvage.app cameraSpacerPosition 2>/dev/null)"
+    start camera --on --no-confirm --auto-quit 60
+    await "$OUT/camera.log" "camera spacer in place" 30
+    sleep 2
+    covers="$(sed -n 's/.*camera covers \([0-9]*\) to \([0-9]*\) pt.*/\1 \2/p' "$OUT/camera.log" | tail -1)"
+    place="$(sed -n 's/.*icons end at \(-*[0-9]*\) pt and start again at \([0-9]*\) pt.*/\1 \2/p' "$OUT/camera.log" | tail -1)"
+    if [ -n "$covers" ] && [ -n "$place" ] && python3 -c "
+import sys
+c = [int(x) for x in '$covers'.split()]; p = [int(x) for x in '$place'.split()]
+sys.exit(0 if p[0] <= c[0] + 4 and p[1] >= c[1] - 4 else 1)"; then
+        pass "menu bar icons keep clear of the camera (the app's own reading)" \
+            "the camera covers $covers pt of the menu bar with 4 pt to spare on each side; icons end and start again at $place pt"
+    else
+        fail "menu bar icons keep clear of the camera (the app's own reading)" "$(grep -i camera "$OUT/camera.log" | tail -3)"
+    fi
+    # The same from outside: where Accessibility says every icon is.
+    if [ -z "$ICONS" ] || [ -z "$covers" ] || ! echo "$probe" | grep -q "accessibility allowed: true"; then
+        skip "icons measured from outside" "needs the Accessibility permission and a camera span"
+    else
+        read -r cam_low cam_high <<< "$covers"
+        cam_low=$((cam_low + 4)); cam_high=$((cam_high - 4))
+        if "$ICONS" "$cam_low" "$cam_high" > "$OUT/icons.log"; then
+            pass "no icon behind the camera, measured from outside" "camera housing $cam_low to $cam_high pt; $(grep "^icons:" "$OUT/icons.log")"
+        else
+            fail "no icon behind the camera, measured from outside" "$(grep -e "behind the camera" -e "did not answer" -e incomplete "$OUT/icons.log")"
+        fi
+        # An icon at the far right grows wide enough to push others under the camera.
+        "$ICONS" --grow 120 24 &
+        GROW=$!
+        sleep 1.5
+        "$ICONS" --watch 18 "$cam_low" "$cam_high" > "$OUT/grow.log"; clear=$?
+        if [ "$clear" -eq 0 ] && ! grep -q "behind the camera in 0 of them" "$OUT/grow.log"; then
+            pass "an icon grows by 120 pt: the others are moved clear again" "$(cat "$OUT/grow.log")"
+        elif [ "$clear" -eq 0 ]; then
+            pass "an icon grows by 120 pt: nothing was seen behind the camera" "$(cat "$OUT/grow.log")"
+        else
+            fail "an icon grows by 120 pt: the others are moved clear again" "$(cat "$OUT/grow.log")" "$(grep -i camera "$OUT/camera.log" | tail -3)"
+        fi
+        wait "$GROW" 2>/dev/null
+    fi
+    kill -TERM "$PID" 2>/dev/null; finish 15
+    MARGINS="$SAVED_MARGINS"
+    restored "camera"
+    if [ "$(defaults read local.screensalvage.app cameraSpacerPosition 2>/dev/null)" = "$real_place" ]; then
+        pass "a check run leaves the real place of the empty item alone" "cameraSpacerPosition is still ${real_place:-unset}"
+    else
+        fail "a check run leaves the real place of the empty item alone" "was ${real_place:-unset}, is $(defaults read local.screensalvage.app cameraSpacerPosition 2>/dev/null)"
+    fi
+else
+    skip "camera gap" "this panel has no camera notch"
+fi
+fi # camera
 
 # 10. The stop shortcut, and a double press.
+if want keys; then
 KEY=".build/press-shortcut"
 if [ ! -x "$KEY" ] || [ scripts/tools/press-shortcut.swift -nt "$KEY" ]; then
     swiftc -O scripts/tools/press-shortcut.swift -o "$KEY" 2> "$OUT/key-build.log" || KEY=""
@@ -433,27 +522,42 @@ else
         kill "$PID" 2>/dev/null; finish; fail "shortcut: never switched on" "$(tail -3 "$OUT/keys.log")"
     fi
 fi
+fi # keys
 
 # 11. A still screen is not mistaken for a dead stream.
+if want still; then
 if [ -n "$LOCK_FLAG" ]; then
     skip "still screen" "the lock screen covers the desktop, so the sign of life cannot be drawn"
 else
-    "$APP" --probe-stream > "$OUT/still.log" 2>&1
-    quiet="$(grep '^t=20s' "$OUT/still.log")"
-    poke="$(grep '^poke after' "$OUT/still.log")"
-    gained="$(echo "$poke" | sed -n 's/.*pictures +\([0-9]*\),.*/\1/p')"
-    after="$(echo "$poke" | sed -n 's/.*silent for=\([0-9.]*\)s.*/\1/p')"
-    hush="$(echo "$poke" | sed -n 's/^poke after \([0-9.]*\)s of quiet.*/\1/p')"
-    if [ -n "$gained" ] && [ "$gained" -gt 0 ] && python3 -c "import sys; sys.exit(0 if float('$hush') > 5 and float('$after') < 1.0 else 1)"; then
-        pass "a still screen goes quiet, and a sign-of-life request brings a picture" "$quiet" "$poke"
-    else
-        fail "a still screen answers a sign-of-life request" "$(tail -3 "$OUT/still.log")"
-    fi
+    # The check needs the screen to hold still for 5 s. Somebody moving the
+    # pointer keeps it busy, so a busy run is tried again and never judged.
+    verdict=""
+    for attempt in 1 2 3; do
+        "$APP" --probe-stream > "$OUT/still.log" 2>&1
+        quiet="$(grep '^t=20s' "$OUT/still.log")"
+        poke="$(grep '^poke after' "$OUT/still.log")"
+        gained="$(echo "$poke" | sed -n 's/.*pictures +\([0-9]*\),.*/\1/p')"
+        after="$(echo "$poke" | sed -n 's/.*silent for=\([0-9.]*\)s.*/\1/p')"
+        hush="$(echo "$poke" | sed -n 's/^poke after \([0-9.]*\)s of quiet.*/\1/p')"
+        if [ -z "$hush" ] || [ -z "$after" ] || [ -z "$gained" ]; then verdict=broken; break; fi
+        if python3 -c "import sys; sys.exit(0 if float('$hush') > 5 else 1)"; then
+            if [ "$gained" -gt 0 ] && python3 -c "import sys; sys.exit(0 if float('$after') < 1.0 else 1)"; then verdict=pass; else verdict=fail; fi
+            break
+        fi
+        verdict=busy
+    done
+    case "$verdict" in
+        pass) pass "a still screen goes quiet, and a sign-of-life request brings a picture" "$quiet" "$poke" ;;
+        busy) skip "still screen" "the screen never held still for 5 s in 3 runs (somebody is using the Mac)" "$poke" ;;
+        *)    fail "a still screen answers a sign-of-life request" "$(tail -3 "$OUT/still.log")" ;;
+    esac
 fi
+fi # still
 
 # 12. The displays fall asleep by themselves and wake again. Only behind the
 # lock screen: there they sleep within a minute, and nothing here may put them
 # to sleep while somebody is using the Mac.
+if want nap; then
 if [ -n "$LOCK_FLAG" ]; then
     start nap --on --no-confirm --auto-quit 260
     if await "$OUT/nap.log" "first frame on screen" 15; then
@@ -496,6 +600,7 @@ if [ -n "$LOCK_FLAG" ]; then
         kill "$PID" 2>/dev/null; finish; fail "nap: never switched on" "$(tail -3 "$OUT/nap.log")"
     fi
 fi
+fi # nap
 
 restored "end of run" >/dev/null
 say

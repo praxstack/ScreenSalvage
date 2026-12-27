@@ -91,6 +91,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let session = SalvageSession()
     private let crop = CropController()
     private var statusItem: NSStatusItem?
+    private let cameraSpacer = CameraSpacer()
     private var hotKey: HotKey?
     private var signals: [DispatchSourceSignal] = []
     private var setup: SetupPanel?
@@ -143,7 +144,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         session.onChange = { [weak self] in
             guard let self else { return }
             self.refreshStatusIcon()
+            self.syncCameraSpacer()
         }
+        // At once, not after the screens are back: until then the empty item
+        // would show in the laptop's own menu bar.
+        session.onTeardown = { [weak self] in self?.cameraSpacer.remove() }
         session.onDependence = { [weak self] depends in self?.hangWatch.set(armed: depends) }
         session.onFailure = { [weak self] error in self?.report(error) }
         session.onAdjustRequested = { [weak self] in self?.showCrop() }
@@ -514,6 +519,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: Menu bar
 
+    /// Puts the empty menu bar item across the camera while the working area
+    /// reaches up beside it, and takes it away otherwise.
+    private func syncCameraSpacer() {
+        guard session.state == .on, Settings.shared.keepCameraClear,
+              let layout = session.layout, let span = Self.cameraSpan(for: layout) else {
+            cameraSpacer.update(span: nil, desktopWidth: 0)
+            return
+        }
+        cameraSpacer.update(span: span, desktopWidth: Double(layout.points.width))
+    }
+
+    /// The camera housing as a span of the working desktop's menu bar.
+    static func cameraSpan(for layout: ActiveLayout) -> ClosedRange<Double>? {
+        guard let id = Displays.builtin(), let screen = Displays.screen(for: id),
+              let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea,
+              right.minX > left.maxX, screen.frame.width > 0 else { return nil }
+        let scale = Double(layout.panel.width) / Double(screen.frame.width)
+        let low = Int((Double(left.maxX - screen.frame.minX) * scale).rounded(.down))
+        let high = Int((Double(right.minX - screen.frame.minX) * scale).rounded(.up))
+        guard high > low else { return nil }
+        return CameraGap.span(
+            housing: low...high,
+            stripHeight: Displays.notchStrip(id, panel: layout.panel),
+            panel: layout.panel,
+            margins: layout.margins,
+            desktopWidth: layout.points.width
+        )
+    }
+
+    @objc private func toggleCameraSpacer() {
+        Settings.shared.keepCameraClear.toggle()
+        syncCameraSpacer()
+    }
+
     private func refreshStatusIcon() {
         let on = session.state == .on
         statusItem?.button?.image = Self.statusImage(on: on)
@@ -593,6 +632,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         bring.target = self
         bring.isEnabled = on || !trusted
         menu.addItem(bring)
+        // Only offered while the camera sits in front of the menu bar.
+        if on, let layout = session.layout, Self.cameraSpan(for: layout) != nil {
+            let camera = NSMenuItem(title: "Keep Icons Clear of the Camera", action: #selector(toggleCameraSpacer), keyEquivalent: "")
+            camera.target = self
+            camera.state = Settings.shared.keepCameraClear ? .on : .off
+            menu.addItem(camera)
+        }
         menu.addItem(.separator())
 
         let login = NSMenuItem(title: "Start at Login", action: #selector(toggleLoginItem), keyEquivalent: "")

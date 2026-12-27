@@ -31,6 +31,10 @@ It needs macOS 15 or later, on Apple silicon or Intel. So far it has run only on
 
 After that, ScreenSalvage switches on whenever you open it. Its menu bar icon has **Turn Off**, **Adjust Area**, **Text Size** and **Start at Login**.
 
+### The camera
+
+You can take the frame right up to the top edge, beside the camera. The camera then sits in front of a piece of the menu bar, and macOS does not know that. ScreenSalvage keeps that piece empty: menu bar icons stop where the camera starts and carry on where it ends. The same gap shows in the menu bar of other monitors. **Keep Icons Clear of the Camera** in the menu switches this off. When an icon on the right grows, a timer for example, the app needs a few seconds to move the others clear again. The gap takes room, so macOS may fold more icons away behind its own Show Hidden Menu Bar Items arrows.
+
 If the frame's top edge is above the camera housing, part of the menu bar ends up behind the camera. The crop screen outlines the housing and says so. Click the note and the frame moves below it.
 
 **⌃⌥⌘ Esc switches it off (or on) from anywhere**, even if you cannot see the screen.
@@ -111,6 +115,7 @@ Terms used above:
 
 - The login window and lock screen use the full panel. This app cannot change that.
 - While it is on, macOS shows its screen-recording indicator, and asks now and then whether to keep allowing it.
+- The gap for the camera moves menu bar icons only. An app with a very long row of menus can still run behind the camera.
 - Copy-protected video (some streaming services) may show as a black rectangle, because macOS keeps it out of every screen capture. Play it on an external monitor, or switch ScreenSalvage off for the film. Not tested here.
 - ⌘⇧3 saves an extra picture, of the panel itself.
 - It depends on `CGVirtualDisplay`, a part of macOS that Apple does not document and could change.

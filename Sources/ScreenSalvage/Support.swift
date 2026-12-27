@@ -100,8 +100,11 @@ final class Settings {
     static var shared = Settings(suite: nil)
 
     private let defaults: UserDefaults
+    /// True for a check run, which has a store of its own.
+    let isTest: Bool
 
     init(suite: String?) {
+        isTest = suite != nil
         if let suite, let store = UserDefaults(suiteName: suite) {
             store.removePersistentDomain(forName: suite)
             defaults = store
@@ -138,6 +141,25 @@ final class Settings {
     var confirmedSignature: String? {
         get { defaults.string(forKey: "confirmedSignature") }
         set { defaults.set(newValue, forKey: "confirmedSignature") }
+    }
+
+    /// Whether menu bar icons are kept out from behind the camera. On unless
+    /// the person switches it off.
+    var keepCameraClear: Bool {
+        get { defaults.object(forKey: "keepCameraClear") == nil ? true : defaults.bool(forKey: "keepCameraClear") }
+        set { defaults.set(newValue, forKey: "keepCameraClear") }
+    }
+
+    /// The place in the menu bar where the camera's empty item last worked.
+    var cameraSpacerPosition: Double? {
+        get { defaults.object(forKey: "cameraSpacerPosition") as? Double }
+        set { defaults.set(newValue, forKey: "cameraSpacerPosition") }
+    }
+
+    /// See `CameraPlacement.settledSpare`.
+    var cameraSpacerSpare: Double? {
+        get { defaults.object(forKey: "cameraSpacerSpare") as? Double }
+        set { defaults.set(newValue, forKey: "cameraSpacerSpare") }
     }
 
     /// Set once the Accessibility permission has been offered in the setup panel.
