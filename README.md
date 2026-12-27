@@ -44,7 +44,7 @@ If the frame's top edge is above the camera housing, part of the menu bar ends u
 | Permission | Why |
 | --- | --- |
 | Screen & System Audio Recording | To redraw the desktop inside the frame. The picture stays in memory on this Mac. Nothing is saved or sent. |
-| Accessibility | To move windows that were already open into the frame. Optional, but without it those windows stay hidden until you switch off. |
+| Accessibility | To move windows that were already open into the frame, and macOS password boxes that open outside it. Optional, but without it those windows stay hidden until you switch off, and a password box can cover the pointer. |
 
 ## What keeps it safe
 

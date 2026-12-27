@@ -176,6 +176,37 @@ final class WindowPlacementTests: XCTestCase {
     }
 }
 
+final class StrayRuleTests: XCTestCase {
+    func testAPasswordBoxAboveThePictureIsMoved() {
+        // Level 1000 is what macOS 27 gives it, the same as the picture.
+        XCTAssertTrue(StrayRule.belongsOnDesktop(level: 1000, owner: "com.apple.SecurityAgent"))
+        XCTAssertTrue(StrayRule.isPrompt(level: 1000, owner: "com.apple.LocalAuthentication.UIAgent"))
+    }
+
+    func testOrdinaryWindowsAreMovedAndAreNoPrompts() {
+        XCTAssertTrue(StrayRule.belongsOnDesktop(level: 0, owner: nil))
+        XCTAssertFalse(StrayRule.isPrompt(level: 0, owner: "com.apple.SecurityAgent"))
+    }
+
+    func testOtherFloatingWindowsAreLeftAlone() {
+        XCTAssertFalse(StrayRule.belongsOnDesktop(level: 1000, owner: "local.screensalvage.app"))
+        XCTAssertFalse(StrayRule.belongsOnDesktop(level: 25, owner: "com.apple.controlcenter"))
+        XCTAssertFalse(StrayRule.belongsOnDesktop(level: 1000, owner: nil))
+    }
+
+    func testTheQuickLookForPromptsLeavesOrdinaryWindowsTheirTries() {
+        // App 1 has an ordinary window on the panel, app 2 is asking something.
+        XCTAssertEqual(StrayRule.toTry(owners: [1, 2], asking: [2], attempts: [:], promptsOnly: true), [2])
+        XCTAssertEqual(StrayRule.toTry(owners: [1, 2], asking: [2], attempts: [:], promptsOnly: false), [1, 2])
+        XCTAssertEqual(StrayRule.toTry(owners: [1], asking: [], attempts: [:], promptsOnly: true), [])
+    }
+
+    func testAPromptGetsMoreTriesThanAWindow() {
+        XCTAssertEqual(StrayRule.toTry(owners: [1, 2], asking: [2], attempts: [1: 3, 2: 3], promptsOnly: false), [2])
+        XCTAssertEqual(StrayRule.toTry(owners: [1, 2], asking: [2], attempts: [1: 2, 2: 20], promptsOnly: false), [1])
+    }
+}
+
 final class SurvivalTests: XCTestCase {
     func testAFailedSwitchOnIsTriedTwiceMoreThenGivenUp() {
         XCTAssertEqual(RetryPolicy.delay(afterFailures: 1), 4)

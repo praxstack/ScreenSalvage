@@ -366,6 +366,7 @@ final class SalvageSession {
     private var hud: ConfirmHUD?
     private var pointerTimer: Timer?
     private var sweepTimer: Timer?
+    private var promptTimer: Timer?
     private var moveAttempts: [pid_t: Int] = [:]
     private var moving = false
     private var watchdog: Timer?
@@ -969,6 +970,14 @@ final class SalvageSession {
         let timer = Timer(timeInterval: 2, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(timer, forMode: .common)
         sweepTimer = timer
+        // A password box on the panel hides the pointer, so it is looked for
+        // more often than ordinary windows.
+        promptTimer?.invalidate()
+        let prompts = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
+            self?.sweep(promptsOnly: true)
+        }
+        RunLoop.main.add(prompts, forMode: .common)
+        promptTimer = prompts
         sweep()
     }
 
@@ -1041,7 +1050,7 @@ final class SalvageSession {
     /// macOS keeps a window with the display it is on, so windows that were
     /// open on the full screen end up on the hidden panel. This moves them
     /// onto the working desktop, and catches any that open there later.
-    private func sweep() {
+    private func sweep(promptsOnly: Bool = false) {
         guard state == .on, virtual != nil, !moving else { return }
         let panel = CGDisplayBounds(builtinID)
         let strays = WindowGatherer.strays(on: panel)
@@ -1056,8 +1065,9 @@ final class SalvageSession {
             return
         }
         onStrays?(0)
-        // An app that will not let its window be moved is left alone after three tries.
-        let pids = owners.filter { moveAttempts[$0, default: 0] < 3 }
+        let asking = Set(strays.filter(\.isPrompt).map(\.pid))
+        // An app that will not let its window be moved is left alone after a few tries.
+        let pids = StrayRule.toTry(owners: owners, asking: asking, attempts: moveAttempts, promptsOnly: promptsOnly)
         guard !pids.isEmpty else { return }
         for pid in pids { moveAttempts[pid, default: 0] += 1 }
         moving = true
@@ -1134,6 +1144,8 @@ final class SalvageSession {
         pointerTimer = nil
         sweepTimer?.invalidate()
         sweepTimer = nil
+        promptTimer?.invalidate()
+        promptTimer = nil
         moving = false
         hud?.close()
         hud = nil
@@ -1188,6 +1200,8 @@ enum WindowGatherer {
     struct Stray {
         let pid: pid_t
         let bounds: CGRect
+        /// macOS asking for a password, Touch ID or an answer.
+        let isPrompt: Bool
     }
 
     static var isTrusted: Bool { AXIsProcessTrusted() }
@@ -1198,7 +1212,8 @@ enum WindowGatherer {
         AXIsProcessTrustedWithOptions(options)
     }
 
-    /// Ordinary windows of other apps whose centre sits on the panel.
+    /// Windows of other apps whose centre sits on the panel: ordinary ones,
+    /// and the boxes in which macOS asks for a password or an answer.
     /// Reading window positions needs no permission.
     static func strays(on panel: CGRect) -> [Stray] {
         guard !panel.isEmpty else { return [] }
@@ -1206,14 +1221,16 @@ enum WindowGatherer {
         let list = (CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]]) ?? []
         let own = getpid()
         return list.compactMap { info in
-            guard (info[kCGWindowLayer as String] as? Int) == 0,
+            guard let level = info[kCGWindowLayer as String] as? Int,
                   let pid = info[kCGWindowOwnerPID as String] as? pid_t, pid != own,
                   (info[kCGWindowAlpha as String] as? Double ?? 1) > 0.05,
                   let dictionary = info[kCGWindowBounds as String] as? NSDictionary,
                   let bounds = CGRect(dictionaryRepresentation: dictionary),
                   bounds.width > 80, bounds.height > 80,
                   panel.contains(CGPoint(x: bounds.midX, y: bounds.midY)) else { return nil }
-            return Stray(pid: pid, bounds: bounds)
+            let owner = level == 0 ? nil : NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+            guard StrayRule.belongsOnDesktop(level: level, owner: owner) else { return nil }
+            return Stray(pid: pid, bounds: bounds, isPrompt: StrayRule.isPrompt(level: level, owner: owner))
         }
     }
 
