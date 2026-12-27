@@ -122,7 +122,10 @@ func finish(_ code: Int32) -> Never {
         run(["delete-keychain", keychain])
     }
     pause(0.8)
-    if box() != nil { print("\(kind): WARNING, the box is still open") }
+    if box() != nil {
+        print("\(kind): the box is still open after the check")
+        exit(1)
+    }
     exit(code)
 }
 

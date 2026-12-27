@@ -974,8 +974,7 @@ final class SalvageSession {
         // more often than ordinary windows.
         promptTimer?.invalidate()
         let prompts = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
-            guard let self, self.state == .on, self.virtual != nil, !self.moving else { return }
-            if WindowGatherer.strays(on: CGDisplayBounds(self.builtinID)).contains(where: \.isPrompt) { self.sweep() }
+            self?.sweep(promptsOnly: true)
         }
         RunLoop.main.add(prompts, forMode: .common)
         promptTimer = prompts
@@ -1051,7 +1050,7 @@ final class SalvageSession {
     /// macOS keeps a window with the display it is on, so windows that were
     /// open on the full screen end up on the hidden panel. This moves them
     /// onto the working desktop, and catches any that open there later.
-    private func sweep() {
+    private func sweep(promptsOnly: Bool = false) {
         guard state == .on, virtual != nil, !moving else { return }
         let panel = CGDisplayBounds(builtinID)
         let strays = WindowGatherer.strays(on: panel)
@@ -1068,9 +1067,7 @@ final class SalvageSession {
         onStrays?(0)
         let asking = Set(strays.filter(\.isPrompt).map(\.pid))
         // An app that will not let its window be moved is left alone after a few tries.
-        let pids = owners.filter {
-            moveAttempts[$0, default: 0] < (asking.contains($0) ? StrayRule.promptTries : StrayRule.windowTries)
-        }
+        let pids = StrayRule.toTry(owners: owners, asking: asking, attempts: moveAttempts, promptsOnly: promptsOnly)
         guard !pids.isEmpty else { return }
         for pid in pids { moveAttempts[pid, default: 0] += 1 }
         moving = true

@@ -490,9 +490,12 @@ fi # camera
 if want prompt; then
 BOX=".build/prompt-box"
 if [ ! -x "$BOX" ] || [ scripts/tools/prompt-box.swift -nt "$BOX" ]; then
+    rm -f "$BOX"
     swiftc -O scripts/tools/prompt-box.swift -o "$BOX" 2> "$OUT/box-build.log" || BOX=""
 fi
-if [ -n "$LOCK_FLAG" ] || [ -z "$BOX" ] || ! echo "$probe" | grep -q "accessibility allowed: true"; then
+if [ -z "$BOX" ]; then
+    fail "password boxes: the helper did not build" "$(tail -3 "$OUT/box-build.log")"
+elif [ -n "$LOCK_FLAG" ] || ! echo "$probe" | grep -q "accessibility allowed: true"; then
     skip "password boxes" "needs an unlocked screen and the Accessibility permission"
 else
     start prompt --on --no-confirm --auto-quit 55

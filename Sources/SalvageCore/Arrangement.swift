@@ -226,4 +226,12 @@ public enum StrayRule {
     public static func belongsOnDesktop(level: Int, owner: String?) -> Bool {
         level == 0 || isPrompt(level: level, owner: owner)
     }
+
+    /// Which apps to try now. The quick look for prompts leaves ordinary
+    /// windows alone, so it cannot use up their few tries early.
+    public static func toTry(owners: Set<Int32>, asking: Set<Int32>, attempts: [Int32: Int], promptsOnly: Bool) -> Set<Int32> {
+        (promptsOnly ? asking : owners).filter {
+            attempts[$0, default: 0] < (asking.contains($0) ? promptTries : windowTries)
+        }
+    }
 }
