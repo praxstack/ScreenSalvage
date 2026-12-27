@@ -72,9 +72,12 @@ The login window and the lock screen are drawn by macOS before any app runs, so 
 ```sh
 swift test                 # unit tests: geometry, layout planning, retry and restart rules
 ./scripts/build-app.sh     # makes build/ScreenSalvage.app, signed
+./scripts/smoke.sh --quick # first picture and layout restoration only
 ./scripts/smoke.sh         # live checks on the real screen, about five minutes
 ./scripts/make-dmg.sh      # makes dist/ScreenSalvage.dmg for other Macs
 ```
+
+Use `./scripts/smoke.sh --quick` for a focused rerun. It runs the same six-second on/off case and checks the final layout. Run the full suite for lock, retry, crash, monitor and shortcut coverage.
 
 `smoke.sh` switches the real displays on and off and prints what it saw for each check: the layout while on, the layout after a `kill -9`, the exit code of a frozen app, the retry times. Quit ScreenSalvage before you run it. `SMOKE_IGNORE_LOCK=1 ./scripts/smoke.sh` runs it behind a locked screen: that skips the two checks that need a visible desktop (the stop shortcut and the still screen) and adds one that lets the displays fall asleep and wakes them. `smoke.sh --agent` checks the installed app instead: that launchd runs it, restarts it after a kill, and leaves it alone after a clean quit.
 
