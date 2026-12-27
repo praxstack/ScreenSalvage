@@ -176,6 +176,25 @@ final class WindowPlacementTests: XCTestCase {
     }
 }
 
+final class StrayRuleTests: XCTestCase {
+    func testAPasswordBoxAboveThePictureIsMoved() {
+        // Level 1000 is what macOS 27 gives it, the same as the picture.
+        XCTAssertTrue(StrayRule.belongsOnDesktop(level: 1000, owner: "com.apple.SecurityAgent"))
+        XCTAssertTrue(StrayRule.isPrompt(level: 1000, owner: "com.apple.LocalAuthentication.UIAgent"))
+    }
+
+    func testOrdinaryWindowsAreMovedAndAreNoPrompts() {
+        XCTAssertTrue(StrayRule.belongsOnDesktop(level: 0, owner: nil))
+        XCTAssertFalse(StrayRule.isPrompt(level: 0, owner: "com.apple.SecurityAgent"))
+    }
+
+    func testOtherFloatingWindowsAreLeftAlone() {
+        XCTAssertFalse(StrayRule.belongsOnDesktop(level: 1000, owner: "local.screensalvage.app"))
+        XCTAssertFalse(StrayRule.belongsOnDesktop(level: 25, owner: "com.apple.controlcenter"))
+        XCTAssertFalse(StrayRule.belongsOnDesktop(level: 1000, owner: nil))
+    }
+}
+
 final class SurvivalTests: XCTestCase {
     func testAFailedSwitchOnIsTriedTwiceMoreThenGivenUp() {
         XCTAssertEqual(RetryPolicy.delay(afterFailures: 1), 4)

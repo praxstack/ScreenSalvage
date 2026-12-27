@@ -5,7 +5,7 @@
 #   scripts/smoke.sh            checks on the build in build/
 #   SMOKE_ONLY="camera keys" scripts/smoke.sh   only the checks named
 #                               (on revert lock retry giveup kill9 hang plug
-#                               sibling camera keys still nap)
+#                               sibling camera prompt keys still nap)
 #   scripts/smoke.sh --agent    checks on the installed app and its launchd agent
 #
 # The first form needs no ScreenSalvage copy to be running. Settings used by
@@ -484,6 +484,35 @@ else
     skip "camera gap" "this panel has no camera notch"
 fi
 fi # camera
+
+# 9c. A box in which macOS asks for something opens on the panel: it is moved
+# to where the pointer can reach it.
+if want prompt; then
+BOX=".build/prompt-box"
+if [ ! -x "$BOX" ] || [ scripts/tools/prompt-box.swift -nt "$BOX" ]; then
+    swiftc -O scripts/tools/prompt-box.swift -o "$BOX" 2> "$OUT/box-build.log" || BOX=""
+fi
+if [ -n "$LOCK_FLAG" ] || [ -z "$BOX" ] || ! echo "$probe" | grep -q "accessibility allowed: true"; then
+    skip "password boxes" "needs an unlocked screen and the Accessibility permission"
+else
+    start prompt --on --no-confirm --auto-quit 55
+    if await "$OUT/prompt.log" "first frame on screen" 8; then
+        sleep 1
+        for kind in keychain touchid alert; do
+            said="$("$BOX" "$kind" 2>&1)"; code=$?
+            case "$code" in
+                0) pass "macOS box within reach of the pointer: $kind" "$said" ;;
+                3) skip "macOS box: $kind" "$said" ;;
+                *) fail "macOS box within reach of the pointer: $kind" "$said" "$(tail -2 "$OUT/prompt.log")" ;;
+            esac
+        done
+        kill -TERM "$PID" 2>/dev/null; finish 15
+        restored "password boxes"
+    else
+        kill "$PID" 2>/dev/null; finish; fail "password boxes: never switched on" "$(tail -3 "$OUT/prompt.log")"
+    fi
+fi
+fi # prompt
 
 # 10. The stop shortcut, and a double press.
 if want keys; then

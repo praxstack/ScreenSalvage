@@ -198,3 +198,32 @@ public enum WindowPlacement {
         )
     }
 }
+
+/// Which windows found on the hidden panel belong on the working desktop.
+public enum StrayRule {
+    /// The macOS programs that ask the person something: the password box,
+    /// Touch ID, and system alerts. Their boxes float above everything, the
+    /// picture on the panel included. One that opens on the panel therefore
+    /// hides the pointer, which is part of the picture and cannot reach it.
+    public static let promptOwners: Set<String> = [
+        "com.apple.SecurityAgent",
+        "com.apple.LocalAuthentication.UIAgent",
+        "com.apple.UserNotificationCenter",
+    ]
+
+    /// How often to try one app before leaving its window alone. A prompt gets
+    /// more tries: it is looked at more often, and may not be ready at first.
+    public static let windowTries = 3
+    public static let promptTries = 20
+
+    public static func isPrompt(level: Int, owner: String?) -> Bool {
+        guard level != 0, let owner else { return false }
+        return promptOwners.contains(owner)
+    }
+
+    /// Ordinary windows always, floating ones only when macOS is asking
+    /// something. Other floating windows (overlays, menus) stay where they are.
+    public static func belongsOnDesktop(level: Int, owner: String?) -> Bool {
+        level == 0 || isPrompt(level: level, owner: owner)
+    }
+}
