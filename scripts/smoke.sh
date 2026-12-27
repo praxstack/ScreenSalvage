@@ -3,12 +3,18 @@
 # prints the evidence it relied on, and leaves the normal layout behind.
 #
 #   scripts/smoke.sh            checks on the build in build/
+#   scripts/smoke.sh --quick    first picture and restoration only
 #   scripts/smoke.sh --agent    checks on the installed app and its launchd agent
 #
 # The first form needs no ScreenSalvage copy to be running. Settings used by
 # these runs live in their own store and never touch the real ones.
 set -u
 cd "$(dirname "$0")/.."
+
+if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && [ "$1" != "--quick" ] && [ "$1" != "--agent" ]; }; then
+    echo "Usage: scripts/smoke.sh [--quick|--agent]" >&2
+    exit 2
+fi
 
 APP="build/ScreenSalvage.app/Contents/MacOS/ScreenSalvage"
 INSTALLED="/Applications/ScreenSalvage.app/Contents/MacOS/ScreenSalvage"
@@ -88,6 +94,14 @@ restored() { # name
     if await_layout "$BASE" 8; then return 0; fi
     fail "$1: layout restored" "expected: $BASE" "found:    $(layout)"
     return 1
+}
+
+summary() {
+    restored "end of run" >/dev/null
+    say
+    say "passed $PASS, failed $FAIL, skipped $SKIP"
+    say "Final layout: $(layout)"
+    [ "$FAIL" -eq 0 ]
 }
 
 if [ "${1:-}" = "--agent" ]; then
@@ -228,6 +242,12 @@ if grep -q "first frame on screen" "$OUT/on.log" && grep -q "report: state=on" "
         "$(evidence "$OUT/on.log" '^.*layout: ')" "$(evidence "$OUT/on.log" 'report: ')" "$(evidence "$OUT/on.log" 'restored: ')"
 else
     fail "switches on and shows a picture" "$(tail -3 "$OUT/on.log")"
+fi
+
+if [ "${1:-}" = "--quick" ]; then
+    say "Quick check only: first picture and layout restoration"
+    summary
+    exit $?
 fi
 
 # 2. Nobody confirms: back to the full screen.
@@ -497,8 +517,4 @@ if [ -n "$LOCK_FLAG" ]; then
     fi
 fi
 
-restored "end of run" >/dev/null
-say
-say "passed $PASS, failed $FAIL, skipped $SKIP"
-say "Final layout: $(layout)"
-[ "$FAIL" -eq 0 ]
+summary
