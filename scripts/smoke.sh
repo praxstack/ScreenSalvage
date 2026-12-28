@@ -4,7 +4,7 @@
 #
 #   scripts/smoke.sh            checks on the build in build/
 #   SMOKE_ONLY="camera keys" scripts/smoke.sh   only the checks named
-#                               (on revert lock retry giveup kill9 hang plug
+#                               (on revert stayoff lock retry giveup kill9 hang plug
 #                               sibling camera prompt keys still nap)
 #   scripts/smoke.sh --agent    checks on the installed app and its launchd agent
 #
@@ -240,15 +240,29 @@ fi # on
 
 # 2. Nobody confirms: back to the full screen.
 if want revert; then
-start revert --on --confirm-seconds 3 --auto-quit 10
+start revert --on --confirmed 60,0,64,200 --confirm-seconds 3 --auto-quit 10
 finish
-if grep -q "layout not confirmed; going back to the full screen" "$OUT/revert.log" && grep -q "report: state=off" "$OUT/revert.log"; then
-    restored "auto-revert" && pass "goes back by itself when nobody confirms" \
+if grep -q "layout not confirmed; going back to the full screen" "$OUT/revert.log" && grep -q "report: state=off" "$OUT/revert.log" \
+    && grep -q "back to the last confirmed area: left 60 right 0 top 64 bottom 200" "$OUT/revert.log"; then
+    restored "auto-revert" && pass "goes back by itself when nobody confirms, and keeps the area confirmed before" \
+        "$(evidence "$OUT/revert.log" 'last confirmed area')" \
         "$(evidence "$OUT/revert.log" 'not confirmed')" "$(evidence "$OUT/revert.log" 'report: ')"
 else
     fail "goes back by itself when nobody confirms" "$(tail -3 "$OUT/revert.log")"
 fi
 fi # revert
+
+# 2b. The copy that takes over when start at login is unticked stays off if
+# the working area was off.
+if want stayoff; then
+start stayoff --stay-off --auto-quit 3
+finish
+if grep -q "report: state=off" "$OUT/stayoff.log" && ! grep -q "turning on" "$OUT/stayoff.log"; then
+    pass "started to stay off: does not switch on" "$(evidence "$OUT/stayoff.log" 'report: ')"
+else
+    fail "started to stay off: does not switch on" "$(tail -3 "$OUT/stayoff.log")"
+fi
+fi # stayoff
 
 # 3. Lock and unlock (stand-in signals).
 if want lock; then

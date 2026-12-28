@@ -143,6 +143,41 @@ final class Settings {
         set { defaults.set(newValue, forKey: "confirmedSignature") }
     }
 
+    /// The settings behind the last confirmed layout. An area or text size
+    /// that is tried out and not confirmed must not be what the next login
+    /// switches on.
+    private var confirmedMargins: Margins? {
+        get { defaults.data(forKey: "confirmedMargins").flatMap { try? JSONDecoder().decode(Margins.self, from: $0) } }
+        set { defaults.set(newValue.flatMap { try? JSONEncoder().encode($0) }, forKey: "confirmedMargins") }
+    }
+
+    private var confirmedTextSize: TextSize? {
+        get { (defaults.object(forKey: "confirmedTextSize") as? Int).flatMap(TextSize.init(rawValue:)) }
+        set { defaults.set(newValue?.rawValue, forKey: "confirmedTextSize") }
+    }
+
+    /// Remembers the layout on screen as one the person can see in full.
+    func confirm(_ layout: ActiveLayout) {
+        confirmedSignature = layout.signature
+        confirmedMargins = layout.margins
+        confirmedTextSize = textSize ?? .standard
+    }
+
+    /// For check runs.
+    func pretendConfirmed(_ margins: Margins) {
+        confirmedMargins = margins
+        confirmedTextSize = textSize ?? .standard
+    }
+
+    /// Goes back to the last confirmed area and text size, if there is one.
+    func returnToConfirmed() {
+        guard let confirmed = confirmedMargins, let size = confirmedTextSize,
+              margins != confirmed || (textSize ?? .standard) != size else { return }
+        margins = confirmed
+        textSize = size
+        Log.info("back to the last confirmed area: left \(confirmed.left) right \(confirmed.right) top \(confirmed.top) bottom \(confirmed.bottom)")
+    }
+
     /// Whether menu bar icons are kept out from behind the camera. On unless
     /// the person switches it off.
     var keepCameraClear: Bool {
