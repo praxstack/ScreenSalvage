@@ -836,7 +836,6 @@ final class SalvageSession {
         startSweep()
         guard let layout else { return }
         if skipConfirm || Settings.shared.confirmedSignature == layout.signature {
-            if !skipConfirm { Settings.shared.confirm(layout) }
             onChange?()
             if !skipConfirm { onSettled?() }
             return
@@ -847,7 +846,7 @@ final class SalvageSession {
             seconds: confirmSeconds,
             onKeep: { [weak self] in
                 guard let self else { return }
-                Settings.shared.confirm(layout)
+                Settings.shared.confirmedSignature = self.layout?.signature
                 self.hud = nil
                 Log.info("layout confirmed")
                 self.onChange?()

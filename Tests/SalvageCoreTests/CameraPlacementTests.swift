@@ -228,6 +228,31 @@ final class CameraPlacementTests: XCTestCase {
         assertClear(p, on: bar)
     }
 
+    /// Codex's second case: clear on both sides, though with much room unused.
+    func testARoomyPlaceThatIsClearIsKeptToo() {
+        var bar = FakeBar(icons: [(250, 50), (500, 200), (770, 200), (800, 220)])
+        var p = placement()
+        settle(&p, on: bar)
+        bar.icons[0].width += 220
+        XCTAssertEqual(settle(&p, on: bar).count, 1)
+        assertClear(p, on: bar)
+    }
+
+    /// Readings that agree now and then must not start the wait afresh.
+    func testAFlickeringOldPlaceIsActedOnSoon() {
+        var p = placement(saved: 5000)
+        _ = p.read(rightGap: 1200)
+        _ = p.read(rightGap: 1200)
+        var looks = 0
+        outer: while looks < 400 {
+            for turn in 0..<19 {
+                looks += 1
+                if case .place = p.read(rightGap: turn == 18 || !turn.isMultiple(of: 2) ? 1200 : 1197) { break outer }
+            }
+        }
+        XCTAssertLessThanOrEqual(looks, 25)
+    }
+
     /// Pushes come many times a second; only the clock may count as waiting.
     func testPushesDoNotCountAsTimePassing() {
         let bar = evenIcons()

@@ -143,39 +143,17 @@ final class Settings {
         set { defaults.set(newValue, forKey: "confirmedSignature") }
     }
 
-    /// The settings behind the last confirmed layout. An area or text size
-    /// that is tried out and not confirmed must not be what the next login
-    /// switches on.
-    private var confirmedMargins: Margins? {
-        get { defaults.data(forKey: "confirmedMargins").flatMap { try? JSONDecoder().decode(Margins.self, from: $0) } }
-        set { defaults.set(newValue.flatMap { try? JSONEncoder().encode($0) }, forKey: "confirmedMargins") }
-    }
-
-    private var confirmedTextSize: TextSize? {
-        get { (defaults.object(forKey: "confirmedTextSize") as? Int).flatMap(TextSize.init(rawValue:)) }
-        set { defaults.set(newValue?.rawValue, forKey: "confirmedTextSize") }
-    }
-
-    /// Remembers the layout on screen as one the person can see in full.
-    func confirm(_ layout: ActiveLayout) {
-        confirmedSignature = layout.signature
-        confirmedMargins = layout.margins
-        confirmedTextSize = textSize ?? .standard
-    }
-
-    /// For check runs.
-    func pretendConfirmed(_ margins: Margins) {
-        confirmedMargins = margins
-        confirmedTextSize = textSize ?? .standard
-    }
-
     /// Goes back to the last confirmed area and text size, if there is one.
+    /// One that was tried out and not confirmed must not be what the next
+    /// login switches on.
     func returnToConfirmed() {
-        guard let confirmed = confirmedMargins, let size = confirmedTextSize,
-              margins != confirmed || (textSize ?? .standard) != size else { return }
-        margins = confirmed
+        guard let confirmed = confirmedSignature.flatMap(SafeArea.confirmed),
+              let size = TextSize.allCases.first(where: { Int(($0.density * 1000).rounded()) == confirmed.density }),
+              margins != confirmed.margins || (textSize ?? .standard) != size else { return }
+        margins = confirmed.margins
         textSize = size
-        Log.info("back to the last confirmed area: left \(confirmed.left) right \(confirmed.right) top \(confirmed.top) bottom \(confirmed.bottom)")
+        let m = confirmed.margins
+        Log.info("back to the last confirmed area: left \(m.left) right \(m.right) top \(m.top) bottom \(m.bottom)")
     }
 
     /// Whether menu bar icons are kept out from behind the camera. On unless
@@ -221,6 +199,12 @@ final class Settings {
     var endedCleanly: Bool {
         get { defaults.object(forKey: "endedCleanly") == nil ? true : defaults.bool(forKey: "endedCleanly") }
         set { defaults.set(newValue, forKey: "endedCleanly") }
+    }
+
+    /// Set by a copy that was off when another copy took over from it.
+    var stayOffOnce: Bool {
+        get { defaults.bool(forKey: "stayOffOnce") }
+        set { defaults.set(newValue, forKey: "stayOffOnce") }
     }
 
     /// Recent starts that followed an unclean end. See `CrashLoop`.

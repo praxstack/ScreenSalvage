@@ -240,10 +240,12 @@ fi # on
 
 # 2. Nobody confirms: back to the full screen.
 if want revert; then
-start revert --on --confirmed 60,0,64,200 --confirm-seconds 3 --auto-quit 10
+# Any area other than the one being tried.
+CONFIRMED="60,0,64,200"; [ "$MARGINS" = "$CONFIRMED" ] && CONFIRMED="80,0,64,200"
+start revert --on --confirmed "2880x1864|$CONFIRMED|1333" --confirm-seconds 3 --auto-quit 10
 finish
 if grep -q "layout not confirmed; going back to the full screen" "$OUT/revert.log" && grep -q "report: state=off" "$OUT/revert.log" \
-    && grep -q "back to the last confirmed area: left 60 right 0 top 64 bottom 200" "$OUT/revert.log"; then
+    && grep -q "back to the last confirmed area: left ${CONFIRMED%%,*} right 0 top 64 bottom 200" "$OUT/revert.log"; then
     restored "auto-revert" && pass "goes back by itself when nobody confirms, and keeps the area confirmed before" \
         "$(evidence "$OUT/revert.log" 'last confirmed area')" \
         "$(evidence "$OUT/revert.log" 'not confirmed')" "$(evidence "$OUT/revert.log" 'report: ')"

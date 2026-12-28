@@ -18,8 +18,8 @@ struct LaunchOptions {
     var takeOver = false
     /// Starts without switching on.
     var stayOff = false
-    /// For checks: margins that count as confirmed earlier.
-    var confirmed: Margins?
+    /// For checks: the signature of a layout that counts as confirmed earlier.
+    var confirmed: String?
     var ignoreLock = false
     /// `--login on|off|status`: sets or shows start at login, then exits.
     var login: String?
@@ -56,19 +56,16 @@ struct LaunchOptions {
             case "--confirm-seconds": confirmSeconds = value().flatMap(Int.init)
             case "--census": census = true
             case "--auto-quit": autoQuit = value().flatMap(TimeInterval.init)
-            case "--margins": margins = value().flatMap(Self.margins)
-            case "--confirmed": confirmed = value().flatMap(Self.margins)
+            case "--margins":
+                let parts = (value() ?? "").split(separator: ",").compactMap { Int($0) }
+                if parts.count == 4 { margins = Margins(left: parts[0], right: parts[1], top: parts[2], bottom: parts[3]) }
+            case "--confirmed": confirmed = value()
             case "--text-size":
                 textSize = value().flatMap(Int.init).flatMap(TextSize.init(rawValue:))
             default: break
             }
             index += 1
         }
-    }
-
-    private static func margins(_ text: String) -> Margins? {
-        let parts = text.split(separator: ",").compactMap { Int($0) }
-        return parts.count == 4 ? Margins(left: parts[0], right: parts[1], top: parts[2], bottom: parts[3]) : nil
     }
 }
 
@@ -110,7 +107,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var activity: NSObjectProtocol?
     /// Set when the app has died on every recent start and stays off for now.
     private var holdOff = false
+    private var stayOff = false
     private var strayNoticeDismissed = false
+    /// An ordinary copy is about to take over from this one.
+    private var handingOver = false
 
     init(options: LaunchOptions) {
         self.options = options
@@ -120,11 +120,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var headless: Bool { options.autoQuit != nil }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        stayOff = options.stayOff
         if options.test {
             Settings.shared = Settings(suite: "local.screensalvage.test")
             if let margins = options.margins { Settings.shared.margins = margins }
             if let textSize = options.textSize { Settings.shared.textSize = textSize }
-            if let confirmed = options.confirmed { Settings.shared.pretendConfirmed(confirmed) }
+            if let confirmed = options.confirmed { Settings.shared.confirmedSignature = confirmed }
         } else {
             guard settleInstances() else {
                 exit(0)
@@ -132,7 +133,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             // A crash, a kill or a power cut leaves "ended cleanly" false.
             let settings = Settings.shared
             // The last run may have ended while a new area was being tried.
-            settings.returnToConfirmed()
+            // During setup macOS restarts the app before it could be shown.
+            if !settings.setupInProgress { settings.returnToConfirmed() }
+            // Written by the copy this one took over from, if it was off.
+            if options.takeOver, settings.stayOffOnce { stayOff = true }
+            settings.stayOffOnce = false
             let verdict = CrashLoop.record(
                 previousEndedCleanly: settings.endedCleanly,
                 recent: settings.uncleanStarts,
@@ -212,7 +217,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         if holdOff {
             tell("ScreenSalvage is staying off for now", detail: "It stopped unexpectedly three times in a row. Switch it on from the menu bar icon, or with \u{2303}\u{2325}\u{2318} Esc, when you are ready.")
-        } else if options.stayOff {
+        } else if stayOff {
             Log.info("staying off, as before")
         } else if options.setup {
             showSetup()
@@ -224,6 +229,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        // Read as late as this, so that a last-moment Turn On counts.
+        if handingOver { Settings.shared.stayOffOnce = !session.wanted && !session.held }
         session.shutdown()
         if !options.test { Settings.shared.endedCleanly = true }
     }
@@ -464,10 +471,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // copy first, which waits for this one to go and then carries on.
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.createsNewApplicationInstance = true
-        configuration.arguments = ["--take-over"] + (session.wanted || session.held ? [] : ["--stay-off"])
+        configuration.arguments = ["--take-over"]
+        handingOver = true
         NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration) { _, error in
             DispatchQueue.main.async {
                 if let error {
+                    self.handingOver = false
                     self.tell("Could not change the login setting", detail: error.localizedDescription)
                     return
                 }
@@ -661,7 +670,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         login.target = self
         login.state = LoginAgent.isEnabled ? .on : .off
         // Only offered once a layout has been confirmed as fully visible.
-        login.isEnabled = LoginAgent.isInstalled && (Settings.shared.confirmedSignature != nil || login.state == .on)
+        // Not while adjusting: the copy taking over could not carry that on.
+        login.isEnabled = !session.held && LoginAgent.isInstalled && (Settings.shared.confirmedSignature != nil || login.state == .on)
         if !LoginAgent.isInstalled { login.toolTip = "Move ScreenSalvage to the Applications folder first" }
         menu.addItem(login)
         menu.addItem(.separator())

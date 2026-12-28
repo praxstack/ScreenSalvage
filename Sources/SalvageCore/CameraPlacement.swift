@@ -33,9 +33,9 @@ public struct CameraPlacement: Equatable {
     /// Room to spare that is worth trying to fit another icon into.
     static let worthAnIcon = 36.0
     static let searchLimit = 12
-    /// Quick looks, about 0.05 s apart, that may disagree before the worse of
-    /// two counts, and that may still show the place before a move.
-    static let restlessLimit = 20
+    /// Quick looks, about 0.05 s apart, before a reading is acted on whatever
+    /// it says, and how many of them may still show the place before a move.
+    static let waitLimit = 20
     static let unmovedLimit = 10
     /// Every bad try puts an icon under the camera for a second. So once a
     /// good place is known, this many more bad tries end the search.
@@ -63,7 +63,7 @@ public struct CameraPlacement: Equatable {
     }
 
     private var lastGap: Double?
-    private var restless = 0
+    private var waits = 0
     private var gapNow: Double?
     private var gapBeforeMove: Double?
     private var unmovedReads = 0
@@ -129,20 +129,21 @@ public struct CameraPlacement: Equatable {
         }
         lastGap = rightGap
         var gap = rightGap
-        var forced = false
         if abs(last - rightGap) > 1 {
-            restless += 1
-            if restless < Self.restlessLimit { return .readAgain }
+            if waits < Self.waitLimit {
+                waits += 1
+                return .readAgain
+            }
             gap = max(last, rightGap)
-            forced = true
         }
-        restless = 0
         // The same gap as before the move: either the same slot, or macOS has
         // not moved the item yet. Look a few more times before believing it.
-        if !forced, let old = gapBeforeMove, abs(old - gap) <= 1, unmovedReads < Self.unmovedLimit {
+        if let old = gapBeforeMove, abs(old - gap) <= 1, unmovedReads < Self.unmovedLimit, waits < Self.waitLimit {
             unmovedReads += 1
+            waits += 1
             return .readAgain
         }
+        waits = 0
         gapBeforeMove = nil
         gapNow = gap
         return searching ? judge(gap) : watch(gap, scheduled: scheduled)
@@ -209,10 +210,11 @@ public struct CameraPlacement: Equatable {
 
     private mutating func judge(_ gap: Double) -> Action {
         let spare = room - gap
-        // After a push, the first place that is clear and not too roomy will
-        // do: the icon has already grown, and trying on would only put icons
-        // under the camera again.
-        if rescuing, spare >= 0, spare <= reserve + content {
+        // After a push, the first place that is clear on both sides, or will
+        // be without a great stretch, will do: the icon has already grown, and
+        // trying on would only put icons under the camera again.
+        let covers = desktopWidth - gap - width <= span.lowerBound + Self.tolerance
+        if rescuing, spare >= 0, covers || spare <= reserve + content {
             low = Good(preferred: preferred, gap: gap)
             return finish()
         }
@@ -264,6 +266,7 @@ public struct CameraPlacement: Equatable {
         preferred = place
         self.width = width
         lastGap = nil
+        waits = 0
         gapBeforeMove = gapNow
         unmovedReads = 0
         return .place(preferred: place, width: width)

@@ -133,6 +133,9 @@ if arguments.first == "--watch", arguments.count == 4, let seconds = Double(argu
     let end = Date().addingTimeInterval(seconds)
     var looks = 0, behind = 0, unsure = 0, longest = 0.0
     var since: Date?
+    // A clear look from before the disturbance proves nothing, so the last
+    // one must be from the end of the watch.
+    var lastClear = Date.distantPast
     while Date() < end {
         looks += 1
         let seen = icons(of: owners)
@@ -145,13 +148,14 @@ if arguments.first == "--watch", arguments.count == 4, let seconds = Double(argu
             // Counted up to this clear look, so a short stretch is not lost.
             if let since { longest = max(longest, Date().timeIntervalSince(since)) }
             since = nil
+            lastClear = Date()
         }
         if let since { longest = max(longest, Date().timeIntervalSince(since)) }
         Thread.sleep(forTimeInterval: 0.05)
     }
     print(String(format: "looked %d times (%d incomplete), icons behind the camera in %d of them, longest stretch %.1f s, at the end: %@", looks, unsure, behind, longest, since == nil ? "clear" : "behind"))
     if !unanswered.isEmpty { print("no answer: \(unanswered)") }
-    exit(since != nil ? 1 : looks - unsure - behind > 0 ? 0 : 2)
+    exit(since != nil ? 1 : end.timeIntervalSince(lastClear) < 2 ? 0 : 2)
 }
 
 guard arguments.count == 2, let low = Double(arguments[0]), let high = Double(arguments[1]) else {

@@ -176,6 +176,22 @@ final class WindowPlacementTests: XCTestCase {
     }
 }
 
+final class ConfirmedAreaTests: XCTestCase {
+    func testTheConfirmedAreaIsReadBackFromItsSignature() {
+        let margins = Margins(left: 124, right: 0, top: 0, bottom: 178)
+        let signature = SafeArea.signature(panel: PixelSize(width: 2880, height: 1864), margins: margins, density: 1.3333)
+        let read = SafeArea.confirmed(signature)
+        XCTAssertEqual(read?.margins, margins)
+        XCTAssertEqual(read?.density, 1333)
+    }
+
+    func testADamagedSignatureIsIgnored() {
+        for text in ["", "2880x1864", "2880x1864|1,2,3|1333", "2880x1864|1,2,3,4|x", "a|b|c|d"] {
+            XCTAssertNil(SafeArea.confirmed(text), text)
+        }
+    }
+}
+
 final class StrayRuleTests: XCTestCase {
     private let window = Stray(pid: 1, isPrompt: false)
     private let prompt = Stray(pid: 1, isPrompt: true)
