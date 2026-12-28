@@ -48,12 +48,26 @@ func wait(_ seconds: Double, _ done: () -> Bool) -> Bool {
     while !done() { if Date() > end { return false }; pause(0.01) }
     return true
 }
+let service = "salvage-test-\(UUID().uuidString)"
+func attribute(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
+    var value: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(element, key as CFString, &value) == .success else { return nil }
+    return value
+}
 func axWindow(_ pid: pid_t) -> AXUIElement? {
     let app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, 1)
-    var value: CFTypeRef?
-    AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value)
-    return (value as? [AXUIElement])?.first
+    guard let windows = attribute(app, kAXWindowsAttribute) as? [AXUIElement] else { return nil }
+    guard kind == "keychain" else { return windows.first }
+    // SecurityAgent can open another box during the check. Only move or
+    // cancel the one that names this run's keychain item.
+    return windows.first { window in
+        guard let parts = attribute(window, kAXChildrenAttribute) as? [AXUIElement] else { return false }
+        return parts.contains {
+            attribute($0, kAXRoleAttribute) as? String == kAXStaticTextRole
+                && (attribute($0, kAXValueAttribute) as? String)?.contains(service) == true
+        }
+    }
 }
 @discardableResult func run(_ arguments: [String], waiting: Bool = true) -> Process {
     let process = Process()
@@ -79,15 +93,15 @@ window.makeKeyAndOrderFront(nil)
 app.activate(ignoringOtherApps: true)
 pause(0.3)
 
-let keychain = NSTemporaryDirectory() + "salvage-test-\(getpid()).keychain-db"
+let keychain = NSTemporaryDirectory() + service + ".keychain-db"
 let context = LAContext()
 var alert: CFUserNotification?
 var asking: Process?
 switch kind {
 case "keychain":
     run(["create-keychain", "-p", "salvage-test", keychain])
-    run(["add-generic-password", "-a", "test", "-s", "salvage-test", "-w", "dummy", "-T", "", keychain])
-    asking = run(["find-generic-password", "-s", "salvage-test", "-w", keychain], waiting: false)
+    run(["add-generic-password", "-a", "test", "-s", service, "-w", "dummy", "-T", "", keychain])
+    asking = run(["find-generic-password", "-s", service, "-w", keychain], waiting: false)
 case "touchid":
     var error: NSError?
     guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error) else {
@@ -103,19 +117,18 @@ func finish(_ code: Int32) -> Never {
     context.invalidate()
     if let alert { CFUserNotificationCancel(alert) }
     if kind == "keychain" {
-        // The box outlives the program that asked, so it is answered with Deny.
-        for _ in 0..<3 where box() != nil {
+        // The box outlives the program that asked. Use only the window's
+        // own cancel button or cancel action, whatever the language.
+        for _ in 0..<3 {
             guard let pid = box()?.pid, let window = axWindow(pid) else { break }
-            var children: CFTypeRef?
-            AXUIElementCopyAttributeValue(window, kAXChildrenAttribute as CFString, &children)
-            func text(_ e: AXUIElement, _ key: String) -> String {
-                var v: CFTypeRef?; AXUIElementCopyAttributeValue(e, key as CFString, &v); return v as? String ?? ""
+            if let cancel = attribute(window, kAXCancelButtonAttribute),
+               let parts = attribute(window, kAXChildrenAttribute) as? [AXUIElement],
+               let button = parts.first(where: { CFEqual($0, cancel) }),
+               attribute(button, kAXRoleAttribute) as? String == kAXButtonRole {
+                AXUIElementPerformAction(button, kAXPressAction as CFString)
+            } else {
+                AXUIElementPerformAction(window, kAXCancelAction as CFString)
             }
-            let parts = children as? [AXUIElement] ?? []
-            // Never touch a box that somebody else asked for.
-            guard parts.contains(where: { text($0, kAXValueAttribute).contains("salvage-test") }),
-                  let deny = parts.first(where: { text($0, kAXTitleAttribute) == "Deny" }) else { break }
-            AXUIElementPerformAction(deny, kAXPressAction as CFString)
             pause(0.8)
         }
         asking?.terminate()
