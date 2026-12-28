@@ -2,93 +2,100 @@ import AppKit
 
 // Draws the app icon and writes Support/AppIcon.icns (through iconutil) and
 // docs/icon.png. Run: swift scripts/tools/make-icon.swift
-// The picture: a laptop panel with a dead strip on the left and bottom, and
-// an amber crop frame around the part that still works.
+// The picture, in pixel art: a screen with a dead strip on the left and
+// bottom, stray pixels still lit in it, and the amber crop frame around the
+// bright part that still works, with the pointer safe inside.
+//
+// Edit the maps below to change the picture. One letter is one pixel. The big
+// map is 32 wide, so every size from 32 up is an exact multiple and stays
+// sharp. 16 has a map of its own, because half of a 32 map is a smudge.
 
-func draw(size: CGFloat) -> NSBitmapImageRep {
-    let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size), pixelsHigh: Int(size), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
-    let context = NSGraphicsContext(bitmapImageRep: rep)!
-    NSGraphicsContext.current = context
-    let g = context.cgContext
-    let s = size / 1024
-    g.scaleBy(x: s, y: s)
-    // Work top-down, like the screen it shows.
-    g.translateBy(x: 0, y: 1024)
-    g.scaleBy(x: 1, y: -1)
+let palette: [Character: UInt32] = [
+    "k": 0x191D2C, "d": 0x272D43,                               // dead panel
+    "a": 0xFFBD38, "e": 0xC98416,                               // crop handles, crop line
+    "c": 0x8BE6FF, "s": 0x3DB9FF, "b": 0x2F7BF6, "i": 0x4A4FE0, // working screen, top to bottom
+    "n": 0x2B3570,                                              // a stray pixel going out
+    "X": 0x10131C, "W": 0xFFFFFF,                               // pointer
+]
 
-    func colour(_ hex: UInt32, _ alpha: CGFloat = 1) -> CGColor {
-        CGColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255, blue: CGFloat(hex & 0xFF) / 255, alpha: alpha)
-    }
-    let space = CGColorSpace(name: CGColorSpace.sRGB)!
+let map32 = """
+    dkkkdkkkdkkkdkkkdkkkdkkkdkkkdkkk
+    kkkdkkkdkkkdkkkdkkkdkkkdkkkdkkkd
+    kkdkkkdkkkdkkkdkkkdkkkdkkkdkkkdk
+    kdkkkdkkkdkkkdkkkdkkkdkkkdkkkdkk
+    dkkkdkkkdkkkdkkkdkkkdkkkdkkkdkkk
+    kkkdkkkaaaaaakkdkkkdkaaaaaadkkkd
+    kkdkkkdaaaaaaeeeeeeeeaaaaaakkkdk
+    kdkkkdkaaccccccccccccccccaakkdkk
+    dkkkdskaaccccXcccccccccccaakdkkk
+    kkkdkkkaacscsXXcscscscscsaadkkkd
+    kkdkkkdaascscXWXcscscscscaakkkdk
+    kdkkbdkkessssXWWXssssssssekkkdkk
+    dkkkdkkkessssXWWWXsssssssekkdkkk
+    kkkdknkdessssXWWWWXssssssekdkkkd
+    kkdkkkdkebsbsXWWWWWXsbsbsedkkkdk
+    kdkkkdskebbbbXWWWWWWXbbbbekkkdkk
+    dkkkdkkkebbbbXWWWXXXXbbbbekkdkkk
+    kkkdnkkaabbbbXWXWWXbbbbbbaadkkkd
+    kkdkkkdaaibibXXiXWWXbibibaakkkdk
+    kdkkkdkaaiiiiiiiiXXXiiiiiaakkdkk
+    dkkkdbkaaiiiiiiiiiiiiiiiiaakdkkk
+    kkkdkkkaaaaaaeeeeeeeeaaaaaadkkkd
+    kkdkkkdaaaaaakdkkkdkkaaaaaakkkdk
+    kdkkkdkkkdkkkdkkkdkkkdkkkdkkkdkk
+    dkkkdkkkbkkkdkkndkkkskkkdbkkdkkk
+    kkkdkkkdkkkdskkdkkkdkkknkkkdkkkd
+    kkdkkkdkkkdkkkdkkbdkkkdkkkdkkkdk
+    kdkkkdkkkdnkkdkkkdkkknkkkdkkkdkk
+    dkkkdkkkdkkkdkkkdkkkdkkkdkkkdkkk
+    kkkdkkkdkkkdkkkdkkkdkkkdkkkdkkkd
+    kkdkkkdkkkdkkkdkkkdkkkdkkkdkkkdk
+    kdkkkdkkkdkkkdkkkdkkkdkkkdkkkdkk
+    """.split(separator: "\n").map(Array.init)
 
-    // The tile.
-    let tile = CGRect(x: 100, y: 100, width: 824, height: 824)
-    let tilePath = CGPath(roundedRect: tile, cornerWidth: 186, cornerHeight: 186, transform: nil)
-    g.saveGState()
-    g.addPath(tilePath)
+let map16 = """
+    kkkkkkkkkkkkkkkk
+    kkkkkkkkkkkkkkkk
+    kkkkaaacccaaakkk
+    kkkkacccccccakkk
+    kkskaXccccccakkk
+    kkkkXWXsssssskkk
+    kkbkXWWXssssskkk
+    kkkkXWWWXbbbbkkk
+    kkkkaWWXbbbbakkk
+    kkkkaXXWXbbbakkk
+    kkkkaaaXiiaaakkk
+    kkkkkkkkkkkkkkkk
+    kkkkbkkskkbkkkkk
+    kkkkkkkkkkkkkkkk
+    kkkkkkkkkkkkkkkk
+    kkkkkkkkkkkkkkkk
+    """.split(separator: "\n").map(Array.init)
+
+for map in [map32, map16] {
+    precondition(map.allSatisfy { $0.count == map.count && $0.allSatisfy { palette[$0] != nil } }, "a map must be square and use only palette letters")
+}
+
+func draw(size: Int) -> NSBitmapImageRep {
+    let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: size, pixelsHigh: size, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    let g = NSGraphicsContext(bitmapImageRep: rep)!.cgContext
+    let map = size < 32 ? map16 : map32
+    precondition(size % map.count == 0, "pixels would not line up at \(size)")
+
+    // The usual macOS tile shape: 824 of 1024, corner 186.
+    let s = CGFloat(size) / 1024
+    g.addPath(CGPath(roundedRect: CGRect(x: 100 * s, y: 100 * s, width: 824 * s, height: 824 * s), cornerWidth: 186 * s, cornerHeight: 186 * s, transform: nil))
     g.clip()
-    g.drawLinearGradient(CGGradient(colorsSpace: space, colors: [colour(0x23252C), colour(0x0D0E11)] as CFArray, locations: [0, 1])!, start: CGPoint(x: 0, y: 100), end: CGPoint(x: 0, y: 924), options: [])
-    g.restoreGState()
-    g.addPath(tilePath)
-    g.setStrokeColor(colour(0xFFFFFF, 0.08))
-    g.setLineWidth(4)
-    g.strokePath()
 
-    // The panel, mostly dead.
-    let panel = CGRect(x: 196, y: 262, width: 632, height: 468)
-    let panelPath = CGPath(roundedRect: panel, cornerWidth: 34, cornerHeight: 34, transform: nil)
-    g.addPath(panelPath)
-    g.setFillColor(colour(0x050607))
-    g.fillPath()
-    g.saveGState()
-    g.addPath(panelPath)
-    g.clip()
-    g.setStrokeColor(colour(0xFFFFFF, 0.055))
-    g.setLineWidth(10)
-    var x: CGFloat = panel.minX - panel.height
-    while x < panel.maxX {
-        g.move(to: CGPoint(x: x, y: panel.maxY))
-        g.addLine(to: CGPoint(x: x + panel.height, y: panel.minY))
-        x += 38
+    let cell = size / map.count
+    for (row, line) in map.enumerated() {
+        for (column, letter) in line.enumerated() {
+            let hex = palette[letter]!
+            g.setFillColor(CGColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255, blue: CGFloat(hex & 0xFF) / 255, alpha: 1))
+            // Row 0 is the top; the context counts from the bottom.
+            g.fill(CGRect(x: column * cell, y: size - (row + 1) * cell, width: cell, height: cell))
+        }
     }
-    g.strokePath()
-    g.restoreGState()
-    g.addPath(panelPath)
-    g.setStrokeColor(colour(0xFFFFFF, 0.10))
-    g.setLineWidth(4)
-    g.strokePath()
-
-    // The part that still works: a small desktop.
-    let work = CGRect(x: panel.minX + 132, y: panel.minY + 36, width: panel.width - 168, height: panel.height - 168)
-    let workPath = CGPath(roundedRect: work, cornerWidth: 12, cornerHeight: 12, transform: nil)
-    g.saveGState()
-    g.addPath(workPath)
-    g.clip()
-    g.drawLinearGradient(CGGradient(colorsSpace: space, colors: [colour(0x4A5670), colour(0x2A3040)] as CFArray, locations: [0, 1])!, start: CGPoint(x: 0, y: work.minY), end: CGPoint(x: 0, y: work.maxY), options: [])
-    g.setFillColor(colour(0xFFFFFF, 0.16))
-    g.fill(CGRect(x: work.minX, y: work.minY, width: work.width, height: 30))
-    g.restoreGState()
-    let dock = CGRect(x: work.midX - 110, y: work.maxY - 50, width: 220, height: 34)
-    g.addPath(CGPath(roundedRect: dock, cornerWidth: 12, cornerHeight: 12, transform: nil))
-    g.setFillColor(colour(0xFFFFFF, 0.22))
-    g.fillPath()
-
-    // The crop frame and its corner handles.
-    let amber = colour(0xFFBD38)
-    let frame = work.insetBy(dx: -9, dy: -9)
-    g.setStrokeColor(amber)
-    g.setLineWidth(10)
-    g.stroke(frame)
-    g.setLineWidth(30)
-    g.setLineCap(.square)
-    let arm: CGFloat = 72
-    for (cx, cy, dx, dy) in [(frame.minX, frame.minY, 1.0, 1.0), (frame.maxX, frame.minY, -1.0, 1.0), (frame.minX, frame.maxY, 1.0, -1.0), (frame.maxX, frame.maxY, -1.0, -1.0)] {
-        g.move(to: CGPoint(x: cx + CGFloat(dx) * arm, y: cy))
-        g.addLine(to: CGPoint(x: cx, y: cy))
-        g.addLine(to: CGPoint(x: cx, y: cy + CGFloat(dy) * arm))
-        g.strokePath()
-    }
-    NSGraphicsContext.current = nil
     return rep
 }
 
@@ -98,7 +105,7 @@ try? FileManager.default.removeItem(at: iconset)
 try FileManager.default.createDirectory(at: iconset, withIntermediateDirectories: true)
 for (points, scale) in [(16, 1), (16, 2), (32, 1), (32, 2), (128, 1), (128, 2), (256, 1), (256, 2), (512, 1), (512, 2)] {
     let name = scale == 1 ? "icon_\(points)x\(points).png" : "icon_\(points)x\(points)@2x.png"
-    let data = draw(size: CGFloat(points * scale)).representation(using: .png, properties: [:])!
+    let data = draw(size: points * scale).representation(using: .png, properties: [:])!
     try data.write(to: iconset.appendingPathComponent(name))
 }
 try FileManager.default.createDirectory(at: root.appendingPathComponent("docs"), withIntermediateDirectories: true)
