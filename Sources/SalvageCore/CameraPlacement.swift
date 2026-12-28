@@ -117,7 +117,9 @@ public struct CameraPlacement: Equatable {
     /// Takes a reading: how far the item's right edge is from the right edge
     /// of the screen. Icons are packed from the right, so that distance is
     /// the same on every screen.
-    public mutating func read(rightGap: Double) -> Action {
+    /// `scheduled` is false for looks asked for by a push, which can come many
+    /// times a second and so must not count as time passing.
+    public mutating func read(rightGap: Double, scheduled: Bool = true) -> Action {
         // Act only on two readings that agree. An icon that never holds still
         // must not stop everything, so after a while the worse of the last
         // two readings counts.
@@ -127,24 +129,26 @@ public struct CameraPlacement: Equatable {
         }
         lastGap = rightGap
         var gap = rightGap
+        var forced = false
         if abs(last - rightGap) > 1 {
             restless += 1
             if restless < Self.restlessLimit { return .readAgain }
             gap = max(last, rightGap)
+            forced = true
         }
         restless = 0
         // The same gap as before the move: either the same slot, or macOS has
         // not moved the item yet. Look a few more times before believing it.
-        if let old = gapBeforeMove, abs(old - gap) <= 1, unmovedReads < Self.unmovedLimit {
+        if !forced, let old = gapBeforeMove, abs(old - gap) <= 1, unmovedReads < Self.unmovedLimit {
             unmovedReads += 1
             return .readAgain
         }
         gapBeforeMove = nil
         gapNow = gap
-        return searching ? judge(gap) : watch(gap)
+        return searching ? judge(gap) : watch(gap, scheduled: scheduled)
     }
 
-    private mutating func watch(_ gap: Double) -> Action {
+    private mutating func watch(_ gap: Double, scheduled: Bool) -> Action {
         let overshoot = gap - room
         if overshoot > Self.tolerance {
             guard preferred > Self.nearest else {
@@ -175,7 +179,7 @@ public struct CameraPlacement: Equatable {
         // Something that took room for a while (a very long row of menus, an
         // icon that has gone) can leave the item too far right. Come back.
         if spare > reserve + Self.fairShare, settledSpare.map({ abs($0 - spare) > 30 }) ?? true {
-            roomyLooks += 1
+            if scheduled { roomyLooks += 1 }
             if roomyLooks >= roomyLimit {
                 roomyLimit = min(roomyLimit * 2, 3600)
                 content = Self.fairShare
@@ -205,6 +209,13 @@ public struct CameraPlacement: Equatable {
 
     private mutating func judge(_ gap: Double) -> Action {
         let spare = room - gap
+        // After a push, the first place that is clear and not too roomy will
+        // do: the icon has already grown, and trying on would only put icons
+        // under the camera again.
+        if rescuing, spare >= 0, spare <= reserve + content {
+            low = Good(preferred: preferred, gap: gap)
+            return finish()
+        }
         guard spare >= reserve else {
             high = preferred
             highGap = gap
@@ -235,6 +246,7 @@ public struct CameraPlacement: Equatable {
 
     private mutating func go(to place: Double) -> Action {
         probes += 1
+        // Not wider while trying: macOS hides an item it has no room for.
         return move(to: place, width: width)
     }
 

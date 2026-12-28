@@ -432,7 +432,7 @@ elif [ "${NOTCH:-0}" -gt 0 ]; then
     if [ ! -x "$ICONS" ] || [ scripts/tools/menu-bar-icons.swift -nt "$ICONS" ]; then
         swiftc -O scripts/tools/menu-bar-icons.swift -o "$ICONS" 2> "$OUT/icons-build.log" || ICONS=""
     fi
-    real_place="$(defaults read local.screensalvage.app cameraSpacerPosition 2>/dev/null)"
+    real_place="$(defaults read local.screensalvage.app cameraSpacerPosition 2>/dev/null) $(defaults read local.screensalvage.app cameraSpacerSpare 2>/dev/null)"
     start camera --on --no-confirm --auto-quit 60
     await "$OUT/camera.log" "camera spacer in place" 30
     sleep 2
@@ -453,16 +453,20 @@ sys.exit(0 if p[0] <= c[0] + 4 and p[1] >= c[1] - 4 else 1)"; then
     else
         read -r cam_low cam_high <<< "$covers"
         cam_low=$((cam_low + 4)); cam_high=$((cam_high - 4))
-        if "$ICONS" "$cam_low" "$cam_high" > "$OUT/icons.log"; then
+        wide="$(sed -n 's/.*turning on: .* desktop \([0-9]*\)x.*/\1/p' "$OUT/camera.log" | head -1)"
+        if "$ICONS" --desktop "$wide" "$cam_low" "$cam_high" > "$OUT/icons.log"; then
             pass "no icon behind the camera, measured from outside" "camera housing $cam_low to $cam_high pt; $(grep "^icons:" "$OUT/icons.log")"
         else
             fail "no icon behind the camera, measured from outside" "$(grep -e "behind the camera" -e "did not answer" -e incomplete "$OUT/icons.log")"
         fi
         # An icon at the far right grows wide enough to push others under the camera.
-        "$ICONS" --grow 120 24 &
+        "$ICONS" --desktop "$wide" --watch 18 "$cam_low" "$cam_high" > "$OUT/grow.log" &
+        WATCH=$!
+        await "$OUT/grow.log" "^watching" 15
+        "$ICONS" --grow 120 20 &
         GROW=$!
-        sleep 1.5
-        "$ICONS" --watch 18 "$cam_low" "$cam_high" > "$OUT/grow.log"; clear=$?
+        wait "$WATCH"; clear=$?
+        kill -0 "$GROW" 2>/dev/null || { clear=2; echo "the growing icon was gone too early" >> "$OUT/grow.log"; }
         # The app hears of the push at once and needs about 0.2 s for a move.
         behind_for="$(sed -n 's/.*longest stretch \([0-9.]*\) s.*/\1/p' "$OUT/grow.log")"
         if [ "$clear" -eq 0 ] && ! python3 -c "import sys; sys.exit(0 if float('${behind_for:-99}') <= 1.0 else 1)"; then
@@ -479,10 +483,11 @@ sys.exit(0 if p[0] <= c[0] + 4 and p[1] >= c[1] - 4 else 1)"; then
     kill -TERM "$PID" 2>/dev/null; finish 15
     MARGINS="$SAVED_MARGINS"
     restored "camera"
-    if [ "$(defaults read local.screensalvage.app cameraSpacerPosition 2>/dev/null)" = "$real_place" ]; then
-        pass "a check run leaves the real place of the empty item alone" "cameraSpacerPosition is still ${real_place:-unset}"
+    now_place="$(defaults read local.screensalvage.app cameraSpacerPosition 2>/dev/null) $(defaults read local.screensalvage.app cameraSpacerSpare 2>/dev/null)"
+    if [ "$now_place" = "$real_place" ]; then
+        pass "a check run leaves the real place of the empty item alone" "position and spare room are still $real_place"
     else
-        fail "a check run leaves the real place of the empty item alone" "was ${real_place:-unset}, is $(defaults read local.screensalvage.app cameraSpacerPosition 2>/dev/null)"
+        fail "a check run leaves the real place of the empty item alone" "was $real_place, is $now_place"
     fi
 else
     skip "camera gap" "this panel has no camera notch"

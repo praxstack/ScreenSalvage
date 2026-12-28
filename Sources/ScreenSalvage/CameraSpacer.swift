@@ -24,7 +24,10 @@ final class CameraSpacer {
     private var desktopWidth = 0.0
     private var placement: CameraPlacement?
     /// macOS makes an item's window wider than the length asked for.
-    private var padding = 16.0
+    private static let usualPadding = 16.0
+    private var padding = CameraSpacer.usualPadding
+    /// The look under way was asked for by a push, not by the clock.
+    private var hurried = false
     private var reported = ""
 
     /// A nil span takes the empty item away.
@@ -62,6 +65,9 @@ final class CameraSpacer {
         desktopWidth = 0
         placement = nil
         reported = ""
+        traced = ""
+        padding = Self.usualPadding
+        hurried = false
     }
 
     private func look(after delay: TimeInterval) {
@@ -98,7 +104,7 @@ final class CameraSpacer {
         if let item { NSStatusBar.system.removeStatusItem(item) }
         item = nil
         let defaults = UserDefaults.standard
-        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("NSStatusItem ") && key.contains(" \(Self.baseName)") {
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("NSStatusItem ") && (key.hasSuffix(" \(Self.baseName)") || key.contains(" \(Self.baseName)-")) {
             defaults.removeObject(forKey: key)
         }
     }
@@ -107,15 +113,20 @@ final class CameraSpacer {
     /// has not landed yet, the menu bar is hidden, or it is the laptop
     /// panel's, which has its own rules around its camera.
     private func menuBarScreen(of window: NSWindow) -> NSScreen? {
-        guard let screen = window.screen, window.frame.width > 0, abs(window.frame.maxY - screen.frame.maxY) < 2 else { return nil }
+        guard let screen = window.screen, window.frame.width > 0, abs(window.frame.maxY - screen.frame.maxY) < 2,
+              // A new item is at the very edge for a moment. The clock is there.
+              window.frame.maxX < screen.frame.maxX - 1 else { return nil }
         if let builtin = Displays.builtin(), Displays.screen(for: builtin) == screen { return nil }
         return screen
     }
 
     private func moved(_ window: NSWindow) {
-        guard let placement, let timer, timer.fireDate.timeIntervalSinceNow > Self.rereadTime,
+        // A new item moves about before it lands.
+        guard Date().timeIntervalSince(placedAt) >= Self.landingTime,
+              let placement, let timer, timer.fireDate.timeIntervalSinceNow > Self.rereadTime,
               let screen = menuBarScreen(of: window),
               placement.isOff(rightGap: Double(screen.frame.maxX - window.frame.maxX)) else { return }
+        hurried = true
         look(after: 0)
     }
 
@@ -127,10 +138,14 @@ final class CameraSpacer {
             return
         }
         let extra = Double(window.frame.width - item.length)
-        if (0...40).contains(extra) { padding = extra }
+        if (0...40).contains(extra), extra != padding {
+            padding = extra
+            item.length = length(for: placement.width)
+        }
 
         let rightGap = Double(screen.frame.maxX - window.frame.maxX)
-        let action = placement.read(rightGap: rightGap)
+        let action = placement.read(rightGap: rightGap, scheduled: !hurried)
+        if action != .readAgain { hurried = false }
         if Settings.shared.isTest { trace("gap \(Int(rightGap)) x \(Int(window.frame.minX - screen.frame.minX)) on \(Int(screen.frame.width)) at \(Int(placement.preferred)) -> \(action)") }
         self.placement = placement
         switch action {

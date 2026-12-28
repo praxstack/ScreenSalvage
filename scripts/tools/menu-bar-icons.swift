@@ -2,7 +2,9 @@
 //
 //   menu-bar-icons LOW HIGH            lists the icons on the main display and
 //                                      exits with 1 if one lies in LOW...HIGH pt
-//   menu-bar-icons --watch S LOW HIGH  looks every 0.2 s for S seconds and says
+//                                      (with --desktop W first: LOW and HIGH
+//                                      are on a desktop W pt wide)
+//   menu-bar-icons --watch S LOW HIGH  looks many times for S seconds and says
 //                                      for how long icons were in there
 //   menu-bar-icons --grow PT S         shows an icon at the far right for S
 //                                      seconds that grows by PT after 1 s
@@ -65,7 +67,7 @@ func displays() -> [CGRect] {
 /// so the distance from the right edge carries over. Nil when an app that
 /// has icons did not answer this time.
 func icons(of owners: [Owner]) -> [Icon]? {
-    let main = CGDisplayBounds(CGMainDisplayID()), screens = displays()
+    let screens = displays()
     var found: [Icon] = []
     for owner in owners {
         // No value is an answer: macOS has folded this app's icons away
@@ -94,14 +96,20 @@ func icons(of owners: [Owner]) -> [Icon]? {
             // Icons macOS has no room for are parked off every screen.
             let centre = CGPoint(x: origin.x + size.width / 2, y: origin.y + size.height / 2)
             guard size.width > 0, let screen = screens.first(where: { $0.contains(centre) }), origin.y - screen.minY < 40 else { continue }
-            let low = main.width - (screen.maxX - origin.x)
+            let low = desktopWidth - (screen.maxX - origin.x)
             found.append(Icon(owner: owner.name, label: label, low: low, high: low + size.width))
         }
     }
     return found.isEmpty ? nil : found.sorted { $0.low < $1.low }
 }
 
-let arguments = Array(CommandLine.arguments.dropFirst())
+var arguments = Array(CommandLine.arguments.dropFirst())
+/// The desktop the camera's span was measured on; the main display unless told.
+var desktopWidth = CGDisplayBounds(CGMainDisplayID()).width
+if arguments.first == "--desktop", arguments.count > 2, let width = Double(arguments[1]) {
+    desktopWidth = width
+    arguments.removeFirst(2)
+}
 
 if arguments.first == "--grow", arguments.count == 3, let extra = Double(arguments[1]), let seconds = Double(arguments[2]) {
     let app = NSApplication.shared
@@ -120,6 +128,8 @@ guard AXIsProcessTrusted() else { print("no Accessibility permission"); exit(2) 
 
 if arguments.first == "--watch", arguments.count == 4, let seconds = Double(arguments[1]), let low = Double(arguments[2]), let high = Double(arguments[3]) {
     let owners = findOwners()
+    // The caller starts the disturbance only once this is looking.
+    print("watching"); fflush(stdout)
     let end = Date().addingTimeInterval(seconds)
     var looks = 0, behind = 0, unsure = 0, longest = 0.0
     var since: Date?
@@ -132,10 +142,12 @@ if arguments.first == "--watch", arguments.count == 4, let seconds = Double(argu
             behind += 1
             if since == nil { since = Date() }
         } else {
+            // Counted up to this clear look, so a short stretch is not lost.
+            if let since { longest = max(longest, Date().timeIntervalSince(since)) }
             since = nil
         }
         if let since { longest = max(longest, Date().timeIntervalSince(since)) }
-        Thread.sleep(forTimeInterval: 0.2)
+        Thread.sleep(forTimeInterval: 0.05)
     }
     print(String(format: "looked %d times (%d incomplete), icons behind the camera in %d of them, longest stretch %.1f s, at the end: %@", looks, unsure, behind, longest, since == nil ? "clear" : "behind"))
     if !unanswered.isEmpty { print("no answer: \(unanswered)") }
