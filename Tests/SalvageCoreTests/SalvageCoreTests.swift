@@ -177,6 +177,31 @@ final class WindowPlacementTests: XCTestCase {
 }
 
 final class StrayRuleTests: XCTestCase {
+    private let window = Stray(pid: 1, isPrompt: false)
+    private let prompt = Stray(pid: 1, isPrompt: true)
+
+    func testQuickLooksLeaveThreeTriesForAWindowOfTheSameApp() {
+        var attempts = MoveAttempts()
+        // Accessibility may have returned no windows on any of these looks.
+        for _ in 0..<3 {
+            XCTAssertEqual(attempts.toTry([window, prompt], promptsOnly: true), [1])
+        }
+        for _ in 0..<3 {
+            XCTAssertEqual(attempts.toTry([window], promptsOnly: false), [1])
+        }
+        XCTAssertEqual(attempts.toTry([window], promptsOnly: false), [])
+    }
+
+    func testANewPromptGetsFreshTriesWhileAnOrdinaryWindowStays() {
+        var attempts = MoveAttempts()
+        for _ in 0..<20 {
+            XCTAssertEqual(attempts.toTry([window, prompt], promptsOnly: true), [1])
+        }
+        XCTAssertEqual(attempts.toTry([window, prompt], promptsOnly: true), [])
+        XCTAssertEqual(attempts.toTry([window], promptsOnly: true), [])
+        XCTAssertEqual(attempts.toTry([window, prompt], promptsOnly: true), [1])
+    }
+
     func testAPasswordBoxAboveThePictureIsMoved() {
         // Level 1000 is what macOS 27 gives it, the same as the picture.
         XCTAssertTrue(StrayRule.belongsOnDesktop(level: 1000, owner: "com.apple.SecurityAgent"))
@@ -196,14 +221,34 @@ final class StrayRuleTests: XCTestCase {
 
     func testTheQuickLookForPromptsLeavesOrdinaryWindowsTheirTries() {
         // App 1 has an ordinary window on the panel, app 2 is asking something.
-        XCTAssertEqual(StrayRule.toTry(owners: [1, 2], asking: [2], attempts: [:], promptsOnly: true), [2])
-        XCTAssertEqual(StrayRule.toTry(owners: [1, 2], asking: [2], attempts: [:], promptsOnly: false), [1, 2])
-        XCTAssertEqual(StrayRule.toTry(owners: [1], asking: [], attempts: [:], promptsOnly: true), [])
+        let both = [window, Stray(pid: 2, isPrompt: true)]
+        var attempts = MoveAttempts()
+        XCTAssertEqual(attempts.toTry(both, promptsOnly: true), [2])
+        XCTAssertEqual(attempts.toTry(both, promptsOnly: false), [1, 2])
+        XCTAssertEqual(attempts.toTry([window], promptsOnly: true), [])
     }
 
     func testAPromptGetsMoreTriesThanAWindow() {
-        XCTAssertEqual(StrayRule.toTry(owners: [1, 2], asking: [2], attempts: [1: 3, 2: 3], promptsOnly: false), [2])
-        XCTAssertEqual(StrayRule.toTry(owners: [1, 2], asking: [2], attempts: [1: 2, 2: 20], promptsOnly: false), [1])
+        let both = [window, Stray(pid: 2, isPrompt: true)]
+        var attempts = MoveAttempts()
+        for _ in 0..<3 {
+            XCTAssertEqual(attempts.toTry(both, promptsOnly: false), [1, 2])
+        }
+        XCTAssertEqual(attempts.toTry(both, promptsOnly: false), [2])
+    }
+
+    func testAFullSweepCountsEachKindOnceAndTriesTheAppOnce() {
+        let both = [window, window, prompt]
+        var attempts = MoveAttempts()
+        for _ in 0..<18 {
+            XCTAssertEqual(attempts.toTry(both, promptsOnly: true), [1])
+        }
+        for _ in 0..<2 {
+            XCTAssertEqual(attempts.toTry(both, promptsOnly: false), [1])
+        }
+        XCTAssertEqual(attempts.toTry(both, promptsOnly: true), [])
+        XCTAssertEqual(attempts.toTry(both, promptsOnly: false), [1])
+        XCTAssertEqual(attempts.toTry(both, promptsOnly: false), [])
     }
 }
 

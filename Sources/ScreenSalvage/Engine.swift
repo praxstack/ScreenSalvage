@@ -367,7 +367,7 @@ final class SalvageSession {
     private var pointerTimer: Timer?
     private var sweepTimer: Timer?
     private var promptTimer: Timer?
-    private var moveAttempts: [pid_t: Int] = [:]
+    private var moveAttempts = MoveAttempts()
     private var moving = false
     private var watchdog: Timer?
     private var reconcileWork: DispatchWorkItem?
@@ -966,7 +966,7 @@ final class SalvageSession {
 
     private func startSweep() {
         sweepTimer?.invalidate()
-        moveAttempts = [:]
+        moveAttempts = MoveAttempts()
         let timer = Timer(timeInterval: 2, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(timer, forMode: .common)
         sweepTimer = timer
@@ -1054,22 +1054,14 @@ final class SalvageSession {
         guard state == .on, virtual != nil, !moving else { return }
         let panel = CGDisplayBounds(builtinID)
         let strays = WindowGatherer.strays(on: panel)
-        let owners = Set(strays.map(\.pid))
-        moveAttempts = moveAttempts.filter { owners.contains($0.key) }
-        guard !strays.isEmpty else {
-            onStrays?(0)
-            return
-        }
-        guard WindowGatherer.isTrusted else {
+        guard !strays.isEmpty, WindowGatherer.isTrusted else {
+            moveAttempts = MoveAttempts()
             onStrays?(strays.count)
             return
         }
         onStrays?(0)
-        let asking = Set(strays.filter(\.isPrompt).map(\.pid))
-        // An app that will not let its window be moved is left alone after a few tries.
-        let pids = StrayRule.toTry(owners: owners, asking: asking, attempts: moveAttempts, promptsOnly: promptsOnly)
+        let pids = moveAttempts.toTry(strays, promptsOnly: promptsOnly)
         guard !pids.isEmpty else { return }
-        for pid in pids { moveAttempts[pid, default: 0] += 1 }
         moving = true
         let token = GatherToken()
         gatherToken = token
@@ -1083,7 +1075,7 @@ final class SalvageSession {
 
     /// The menu command: try again, including apps that refused before.
     func bringWindowsIntoView() {
-        moveAttempts = [:]
+        moveAttempts = MoveAttempts()
         sweep()
     }
 
@@ -1197,13 +1189,6 @@ final class GatherToken {
 /// Moves other apps' windows with the Accessibility API. It only runs once
 /// the person has allowed it in System Settings.
 enum WindowGatherer {
-    struct Stray {
-        let pid: pid_t
-        let bounds: CGRect
-        /// macOS asking for a password, Touch ID or an answer.
-        let isPrompt: Bool
-    }
-
     static var isTrusted: Bool { AXIsProcessTrusted() }
 
     /// Shows the macOS prompt that leads to the Accessibility list.
@@ -1230,7 +1215,7 @@ enum WindowGatherer {
                   panel.contains(CGPoint(x: bounds.midX, y: bounds.midY)) else { return nil }
             let owner = level == 0 ? nil : NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
             guard StrayRule.belongsOnDesktop(level: level, owner: owner) else { return nil }
-            return Stray(pid: pid, bounds: bounds, isPrompt: StrayRule.isPrompt(level: level, owner: owner))
+            return Stray(pid: pid, isPrompt: StrayRule.isPrompt(level: level, owner: owner))
         }
     }
 
