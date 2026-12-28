@@ -155,6 +155,36 @@ final class CameraPlacementTests: XCTestCase {
         XCTAssertLessThanOrEqual(moves, 4)
     }
 
+    /// What makes the app look at once instead of at its next look a second later.
+    func testAPushOrAShrinkingIconIsNoticedAtOnce() {
+        var bar = evenIcons()
+        var p = placement()
+        settle(&p, on: bar)
+        let still = bar.gap(at: p.preferred)
+        XCTAssertFalse(p.isOff(rightGap: still))
+        XCTAssertFalse(p.isOff(rightGap: still + 1), "a clock changing a digit is no reason")
+        XCTAssertTrue(p.isOff(rightGap: still + 120))
+        XCTAssertTrue(p.isOff(rightGap: still - 30), "icons on the left would slide under the camera")
+
+        // Two readings that agree are enough to act, and then it is content.
+        bar.icons[0].width += 120
+        let pushed = bar.gap(at: p.preferred)
+        XCTAssertEqual(p.read(rightGap: pushed), .readAgain)
+        guard case .place = p.read(rightGap: pushed) else { return XCTFail("it must move at the second reading") }
+        XCTAssertFalse(p.isOff(rightGap: pushed), "a search has its own looks")
+        settle(&p, on: bar)
+        XCTAssertFalse(p.isOff(rightGap: bar.gap(at: p.preferred)))
+    }
+
+    /// Nothing can be done at the far right, so it must not look without end.
+    func testAFullMenuBarIsNotLookedAtWithoutEnd() {
+        let bar = FakeBar(system: 900, icons: [(300, 50), (400, 50)])
+        var p = placement()
+        settle(&p, on: bar)
+        XCTAssertEqual(p.outcome, .tooManyIcons)
+        XCTAssertFalse(p.isOff(rightGap: bar.gap(at: p.preferred)))
+    }
+
     func testNumbersFarBeyondTheScreenAreFound() {
         let bar = FakeBar(icons: (0..<12).map { (2000 + Double($0) * 400, 80) })
         var p = placement()

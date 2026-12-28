@@ -463,7 +463,11 @@ sys.exit(0 if p[0] <= c[0] + 4 and p[1] >= c[1] - 4 else 1)"; then
         GROW=$!
         sleep 1.5
         "$ICONS" --watch 18 "$cam_low" "$cam_high" > "$OUT/grow.log"; clear=$?
-        if [ "$clear" -eq 0 ] && ! grep -q "behind the camera in 0 of them" "$OUT/grow.log"; then
+        # The app hears of the push at once and needs about 0.2 s for a move.
+        behind_for="$(sed -n 's/.*longest stretch \([0-9.]*\) s.*/\1/p' "$OUT/grow.log")"
+        if [ "$clear" -eq 0 ] && ! python3 -c "import sys; sys.exit(0 if float('${behind_for:-99}') <= 1.0 else 1)"; then
+            fail "an icon grows by 120 pt: the others are moved clear within 1 s" "$(cat "$OUT/grow.log")" "$(grep -i camera "$OUT/camera.log" | tail -3)"
+        elif [ "$clear" -eq 0 ] && ! grep -q "behind the camera in 0 of them" "$OUT/grow.log"; then
             pass "an icon grows by 120 pt: the others are moved clear again" "$(cat "$OUT/grow.log")"
         elif [ "$clear" -eq 0 ]; then
             pass "an icon grows by 120 pt: nothing was seen behind the camera" "$(cat "$OUT/grow.log")"

@@ -33,6 +33,10 @@ public struct CameraPlacement: Equatable {
     /// Room to spare that is worth trying to fit another icon into.
     static let worthAnIcon = 36.0
     static let searchLimit = 12
+    /// Quick looks, about 0.05 s apart, that may disagree before the worse of
+    /// two counts, and that may still show the place before a move.
+    static let restlessLimit = 20
+    static let unmovedLimit = 10
     /// Every bad try puts an icon under the camera for a second. So once a
     /// good place is known, this many more bad tries end the search.
     static let badTriesAllowed = 2
@@ -101,6 +105,15 @@ public struct CameraPlacement: Equatable {
 
     private var room: Double { desktopWidth - span.upperBound }
 
+    /// Whether an item found here needs a look now: icons on its right have
+    /// pushed it past the camera, or its left end no longer meets the camera.
+    /// Never during a search, which has its own looks.
+    public func isOff(rightGap: Double) -> Bool {
+        guard !searching else { return false }
+        let pushed = rightGap - room > Self.tolerance && preferred > Self.nearest
+        return pushed || abs(needed(rightGap) - width) > Self.tolerance / 2
+    }
+
     /// Takes a reading: how far the item's right edge is from the right edge
     /// of the screen. Icons are packed from the right, so that distance is
     /// the same on every screen.
@@ -116,13 +129,13 @@ public struct CameraPlacement: Equatable {
         var gap = rightGap
         if abs(last - rightGap) > 1 {
             restless += 1
-            if restless < 5 { return .readAgain }
+            if restless < Self.restlessLimit { return .readAgain }
             gap = max(last, rightGap)
         }
         restless = 0
         // The same gap as before the move: either the same slot, or macOS has
-        // not moved the item yet. Give it another second before believing it.
-        if let old = gapBeforeMove, abs(old - gap) <= 1, unmovedReads < 5 {
+        // not moved the item yet. Look a few more times before believing it.
+        if let old = gapBeforeMove, abs(old - gap) <= 1, unmovedReads < Self.unmovedLimit {
             unmovedReads += 1
             return .readAgain
         }
