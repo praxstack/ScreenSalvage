@@ -155,6 +155,126 @@ final class CameraPlacementTests: XCTestCase {
         XCTAssertLessThanOrEqual(moves, 4)
     }
 
+    /// What makes the app look at once instead of at its next look a second later.
+    func testAPushOrAShrinkingIconIsNoticedAtOnce() {
+        var bar = evenIcons()
+        var p = placement()
+        settle(&p, on: bar)
+        let still = bar.gap(at: p.preferred)
+        XCTAssertFalse(p.isOff(rightGap: still))
+        XCTAssertFalse(p.isOff(rightGap: still + 1), "a clock changing a digit is no reason")
+        XCTAssertTrue(p.isOff(rightGap: still + 120))
+        XCTAssertTrue(p.isOff(rightGap: still - 30), "icons on the left would slide under the camera")
+
+        // Two readings that agree are enough to act, and then it is content.
+        bar.icons[0].width += 120
+        let pushed = bar.gap(at: p.preferred)
+        XCTAssertEqual(p.read(rightGap: pushed), .readAgain)
+        guard case .place = p.read(rightGap: pushed) else { return XCTFail("it must move at the second reading") }
+        XCTAssertFalse(p.isOff(rightGap: pushed), "a search has its own looks")
+        settle(&p, on: bar)
+        XCTAssertFalse(p.isOff(rightGap: bar.gap(at: p.preferred)))
+    }
+
+    /// Once a place has cleared the camera after a push, no later try may
+    /// uncover either side of it.
+    func testARescueNeverUndoesItself() {
+        for system in stride(from: 200.0, through: 250, by: 5) {
+            for grownBy in stride(from: 10.0, through: 450, by: 10) {
+                var bar = evenIcons()
+                bar.system = system
+                var p = placement()
+                settle(&p, on: bar)
+                bar.icons[0].width += grownBy
+                var clear = false
+                for _ in 0..<400 {
+                    let action = p.read(rightGap: bar.gap(at: p.preferred))
+                    if action == .none { break }
+                    guard case .place = action else { continue }
+                    let gap = bar.gap(at: p.preferred)
+                    let rightClear = gap <= room, leftClear = desktop - gap - p.width <= span.lowerBound + 0.5
+                    if clear { XCTAssertTrue(leftClear, "left side, system \(system), grown by \(grownBy)") }
+                    if rightClear, leftClear { clear = true }
+                }
+                assertClear(p, on: bar)
+            }
+        }
+    }
+
+    /// The case Codex worked out: the first try was clear, and was left again.
+    func testTheFirstClearPlaceAfterAPushIsKept() {
+        var bar = evenIcons()
+        bar.system = 215
+        var p = placement()
+        settle(&p, on: bar)
+        bar.icons[0].width += 60
+        XCTAssertEqual(settle(&p, on: bar).count, 1)
+        assertClear(p, on: bar)
+    }
+
+    /// The old place and a restless icon together must not hold up a move.
+    func testARestlessIconInTheOldPlaceIsActedOnSoon() {
+        let bar = evenIcons()
+        var p = placement(saved: 5000)
+        XCTAssertEqual(p.read(rightGap: 1200), .readAgain)
+        guard case .place = p.read(rightGap: 1200) else { return XCTFail("it must move") }
+        var looks = 0
+        while looks < 400 {
+            looks += 1
+            if case .place = p.read(rightGap: looks.isMultiple(of: 2) ? 1200 : 1197) { break }
+        }
+        XCTAssertLessThanOrEqual(looks, 25)
+        settle(&p, on: bar)
+        assertClear(p, on: bar)
+    }
+
+    /// Codex's second case: clear on both sides, though with much room unused.
+    func testARoomyPlaceThatIsClearIsKeptToo() {
+        var bar = FakeBar(icons: [(250, 50), (500, 200), (770, 200), (800, 220)])
+        var p = placement()
+        settle(&p, on: bar)
+        bar.icons[0].width += 220
+        XCTAssertEqual(settle(&p, on: bar).count, 1)
+        assertClear(p, on: bar)
+    }
+
+    /// Readings that agree now and then must not start the wait afresh.
+    func testAFlickeringOldPlaceIsActedOnSoon() {
+        var p = placement(saved: 5000)
+        _ = p.read(rightGap: 1200)
+        _ = p.read(rightGap: 1200)
+        var looks = 0
+        outer: while looks < 400 {
+            for turn in 0..<19 {
+                looks += 1
+                if case .place = p.read(rightGap: turn == 18 || !turn.isMultiple(of: 2) ? 1200 : 1197) { break outer }
+            }
+        }
+        XCTAssertLessThanOrEqual(looks, 25)
+    }
+
+    /// Pushes come many times a second; only the clock may count as waiting.
+    func testPushesDoNotCountAsTimePassing() {
+        let bar = evenIcons()
+        var p = placement(saved: 300, spare: nil)
+        settle(&p, on: bar)
+        for _ in 0..<40 { _ = p.read(rightGap: 2500) }
+        settle(&p, on: bar)
+        let gap = bar.gap(at: p.preferred)
+        for _ in 0..<500 {
+            if case .place = p.read(rightGap: gap, scheduled: false) { return XCTFail("a push started a search") }
+        }
+    }
+
+    /// Nothing can be done at the far right, so it must not look without end.
+    func testAFullMenuBarIsNotLookedAtWithoutEnd() {
+        let bar = FakeBar(system: 900, icons: [(300, 50), (400, 50)])
+        var p = placement()
+        settle(&p, on: bar)
+        XCTAssertEqual(p.outcome, .tooManyIcons)
+        XCTAssertFalse(p.isOff(rightGap: bar.gap(at: p.preferred)))
+    }
+
     func testNumbersFarBeyondTheScreenAreFound() {
         let bar = FakeBar(icons: (0..<12).map { (2000 + Double($0) * 400, 80) })
         var p = placement()

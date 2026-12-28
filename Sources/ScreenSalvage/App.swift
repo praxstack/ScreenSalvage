@@ -16,6 +16,10 @@ struct LaunchOptions {
     var noConfirm = false
     var setup = false
     var takeOver = false
+    /// Starts without switching on.
+    var stayOff = false
+    /// For checks: the signature of a layout that counts as confirmed earlier.
+    var confirmed: String?
     var ignoreLock = false
     /// `--login on|off|status`: sets or shows start at login, then exits.
     var login: String?
@@ -45,6 +49,7 @@ struct LaunchOptions {
             case "--no-confirm": noConfirm = true
             case "--setup": setup = true
             case "--take-over": takeOver = true
+            case "--stay-off": stayOff = true
             case "--ignore-lock": ignoreLock = true
             case "--login": login = value() ?? "status"
             case "--fail-first": failFirst = value().flatMap(Int.init) ?? 0
@@ -54,6 +59,7 @@ struct LaunchOptions {
             case "--margins":
                 let parts = (value() ?? "").split(separator: ",").compactMap { Int($0) }
                 if parts.count == 4 { margins = Margins(left: parts[0], right: parts[1], top: parts[2], bottom: parts[3]) }
+            case "--confirmed": confirmed = value()
             case "--text-size":
                 textSize = value().flatMap(Int.init).flatMap(TextSize.init(rawValue:))
             default: break
@@ -101,7 +107,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var activity: NSObjectProtocol?
     /// Set when the app has died on every recent start and stays off for now.
     private var holdOff = false
+    private var stayOff = false
     private var strayNoticeDismissed = false
+    /// An ordinary copy is about to take over from this one.
+    private var handingOver = false
 
     init(options: LaunchOptions) {
         self.options = options
@@ -111,16 +120,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var headless: Bool { options.autoQuit != nil }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        stayOff = options.stayOff
         if options.test {
             Settings.shared = Settings(suite: "local.screensalvage.test")
             if let margins = options.margins { Settings.shared.margins = margins }
             if let textSize = options.textSize { Settings.shared.textSize = textSize }
+            if let confirmed = options.confirmed { Settings.shared.confirmedSignature = confirmed }
         } else {
             guard settleInstances() else {
                 exit(0)
             }
             // A crash, a kill or a power cut leaves "ended cleanly" false.
             let settings = Settings.shared
+            // The last run may have ended while a new area was being tried.
+            // During setup macOS restarts the app before it could be shown.
+            if !settings.setupInProgress { settings.returnToConfirmed() }
+            // Written by the copy this one took over from, if it was off.
+            if options.takeOver, settings.stayOffOnce { stayOff = true }
+            settings.stayOffOnce = false
             let verdict = CrashLoop.record(
                 previousEndedCleanly: settings.endedCleanly,
                 recent: settings.uncleanStarts,
@@ -200,6 +217,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         if holdOff {
             tell("ScreenSalvage is staying off for now", detail: "It stopped unexpectedly three times in a row. Switch it on from the menu bar icon, or with \u{2303}\u{2325}\u{2318} Esc, when you are ready.")
+        } else if stayOff {
+            Log.info("staying off, as before")
         } else if options.setup {
             showSetup()
         } else if options.crop || (Settings.shared.margins == nil && !options.turnOn) {
@@ -210,6 +229,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        // Read as late as this, so that a last-moment Turn On counts.
+        if handingOver { Settings.shared.stayOffOnce = !session.wanted && !session.held }
         session.shutdown()
         if !options.test { Settings.shared.endedCleanly = true }
     }
@@ -451,9 +472,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.createsNewApplicationInstance = true
         configuration.arguments = ["--take-over"]
+        handingOver = true
         NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration) { _, error in
             DispatchQueue.main.async {
                 if let error {
+                    self.handingOver = false
                     self.tell("Could not change the login setting", detail: error.localizedDescription)
                     return
                 }
@@ -587,6 +610,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let headline: String
         if on, let layout = session.layout {
             headline = String(format: "On  \u{00B7}  %.1f\u{2033} working screen", layout.diagonalInches)
+        } else if session.wanted {
+            headline = "Waiting  \u{00B7}  switches on by itself"
         } else {
             headline = "Off  \u{00B7}  full screen"
         }
@@ -599,7 +624,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(item)
         }
 
-        let toggleItem = NSMenuItem(title: on ? "Turn Off" : "Turn On", action: #selector(toggle), keyEquivalent: "\u{1b}")
+        let toggleItem = NSMenuItem(title: on || session.wanted ? "Turn Off" : "Turn On", action: #selector(toggle), keyEquivalent: "\u{1b}")
         toggleItem.keyEquivalentModifierMask = [.control, .option, .command]
         toggleItem.target = self
         menu.addItem(toggleItem)
@@ -645,7 +670,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         login.target = self
         login.state = LoginAgent.isEnabled ? .on : .off
         // Only offered once a layout has been confirmed as fully visible.
-        login.isEnabled = LoginAgent.isInstalled && (Settings.shared.confirmedSignature != nil || login.state == .on)
+        // Not while adjusting: the copy taking over could not carry that on.
+        login.isEnabled = !session.held && LoginAgent.isInstalled && (Settings.shared.confirmedSignature != nil || login.state == .on)
         if !LoginAgent.isInstalled { login.toolTip = "Move ScreenSalvage to the Applications folder first" }
         menu.addItem(login)
         menu.addItem(.separator())

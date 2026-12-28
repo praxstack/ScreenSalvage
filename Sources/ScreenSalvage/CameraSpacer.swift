@@ -8,21 +8,26 @@ import SalvageCore
 /// goes; this class puts it there and reads back what macOS made of it.
 final class CameraSpacer {
     /// A check run uses its own name, so it leaves the real item's place alone.
-    private var name: String { Settings.shared.isTest ? "ScreenSalvageCameraSpacerTest" : "ScreenSalvageCameraSpacer" }
-    /// macOS shows an item in its old slot first and moves it to the new one
-    /// about 0.9 s later (measured on macOS 27). Reading earlier would judge
-    /// the old slot.
-    private static let settleTime = 1.1
-    private static let rereadTime = 0.2
+    private static var baseName: String { Settings.shared.isTest ? "ScreenSalvageCameraSpacerTest" : "ScreenSalvageCameraSpacer" }
+    /// How long a new item takes to reach its place: about 0.1 s, measured on
+    /// macOS 27. `landingLimit` is for a busy Mac.
+    private static let landingTime = 0.12
+    private static let landingLimit = 1.5
+    private static let rereadTime = 0.05
     private static let watchTime = 1.0
 
     private var item: NSStatusItem?
     private var timer: Timer?
+    private var moveObserver: NSObjectProtocol?
+    private var placedAt = Date.distantPast
     private var span: ClosedRange<Double>?
     private var desktopWidth = 0.0
     private var placement: CameraPlacement?
     /// macOS makes an item's window wider than the length asked for.
-    private var padding = 16.0
+    private static let usualPadding = 16.0
+    private var padding = CameraSpacer.usualPadding
+    /// The look under way was asked for by a push, not by the clock.
+    private var hurried = false
     private var reported = ""
 
     /// A nil span takes the empty item away.
@@ -41,19 +46,28 @@ final class CameraSpacer {
         )
         self.placement = placement
         Log.info(String(format: "camera spacer: the camera covers %.0f to %.0f pt of the menu bar", span.lowerBound, span.upperBound))
+        // macOS says at once when the icons to the right push the item along.
+        // Waiting for the next look would leave them under the camera.
+        moveObserver = NotificationCenter.default.addObserver(forName: NSWindow.didMoveNotification, object: nil, queue: .main) { [weak self] note in
+            guard let self, let window = self.item?.button?.window, note.object as? NSWindow === window else { return }
+            self.moved(window)
+        }
         place(preferred: placement.preferred, width: placement.width)
-        look(after: Self.settleTime)
     }
 
     func remove() {
         timer?.invalidate()
         timer = nil
-        if let item { NSStatusBar.system.removeStatusItem(item) }
-        item = nil
+        if let moveObserver { NotificationCenter.default.removeObserver(moveObserver) }
+        moveObserver = nil
+        takeAway()
         span = nil
         desktopWidth = 0
         placement = nil
         reported = ""
+        traced = ""
+        padding = Self.usualPadding
+        hurried = false
     }
 
     private func look(after delay: TimeInterval) {
@@ -68,38 +82,70 @@ final class CameraSpacer {
     }
 
     private func place(preferred: Double, width: Double) {
-        if let item { NSStatusBar.system.removeStatusItem(item) }
-        // macOS forgets an item's place when the item is taken away, and
-        // reads it from the app's standard settings when it is made.
+        takeAway()
+        // A new name each time: macOS shows an item whose name it knows in its
+        // old slot for up to 0.9 s before it moves it to the new one.
+        let name = "\(Self.baseName)-\(UUID().uuidString)"
+        // macOS reads an item's place from the app's standard settings when
+        // the item is made.
         UserDefaults.standard.set(preferred, forKey: "NSStatusItem Preferred Position \(name)")
         let new = NSStatusBar.system.statusItem(withLength: length(for: width))
         new.autosaveName = name
         new.button?.isEnabled = false
         new.button?.setAccessibilityLabel("Space kept clear for the camera")
         item = new
+        placedAt = Date()
+        look(after: Self.landingTime)
+    }
+
+    /// Removes the item, and what macOS stored under its name or under one
+    /// that a killed run left behind.
+    private func takeAway() {
+        if let item { NSStatusBar.system.removeStatusItem(item) }
+        item = nil
+        let defaults = UserDefaults.standard
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("NSStatusItem ") && (key.hasSuffix(" \(Self.baseName)") || key.contains(" \(Self.baseName)-")) {
+            defaults.removeObject(forKey: key)
+        }
+    }
+
+    /// The menu bar the item is in, or nil while its place says nothing: it
+    /// has not landed yet, the menu bar is hidden, or it is the laptop
+    /// panel's, which has its own rules around its camera.
+    private func menuBarScreen(of window: NSWindow) -> NSScreen? {
+        guard let screen = window.screen, window.frame.width > 0, abs(window.frame.maxY - screen.frame.maxY) < 2,
+              // A new item is at the very edge for a moment. The clock is there.
+              window.frame.maxX < screen.frame.maxX - 1 else { return nil }
+        if let builtin = Displays.builtin(), Displays.screen(for: builtin) == screen { return nil }
+        return screen
+    }
+
+    private func moved(_ window: NSWindow) {
+        // A new item moves about before it lands.
+        guard Date().timeIntervalSince(placedAt) >= Self.landingTime,
+              let placement, let timer, timer.fireDate.timeIntervalSinceNow > Self.rereadTime,
+              let screen = menuBarScreen(of: window),
+              placement.isOff(rightGap: Double(screen.frame.maxX - window.frame.maxX)) else { return }
+        hurried = true
+        look(after: 0)
     }
 
     private func tick() {
-        guard let item, var placement, let window = item.button?.window, let screen = window.screen, window.frame.width > 0 else {
-            if self.item != nil { look(after: Self.watchTime) }
-            return
-        }
-        // The laptop panel has its own rules around its camera.
-        if let builtin = Displays.builtin(), Displays.screen(for: builtin) == screen {
-            look(after: Self.watchTime)
-            return
-        }
-        // A hidden menu bar (a full-screen window, a bar that hides itself)
-        // says nothing about where the icons are.
-        guard abs(window.frame.maxY - screen.frame.maxY) < 2 else {
-            look(after: Self.watchTime)
+        guard let item, var placement else { return }
+        guard let window = item.button?.window, let screen = menuBarScreen(of: window) else {
+            let landing = Date().timeIntervalSince(placedAt) < Self.landingLimit
+            look(after: landing ? Self.rereadTime : Self.watchTime)
             return
         }
         let extra = Double(window.frame.width - item.length)
-        if (0...40).contains(extra) { padding = extra }
+        if (0...40).contains(extra), extra != padding {
+            padding = extra
+            item.length = length(for: placement.width)
+        }
 
         let rightGap = Double(screen.frame.maxX - window.frame.maxX)
-        let action = placement.read(rightGap: rightGap)
+        let action = placement.read(rightGap: rightGap, scheduled: !hurried)
+        if action != .readAgain { hurried = false }
         if Settings.shared.isTest { trace("gap \(Int(rightGap)) x \(Int(window.frame.minX - screen.frame.minX)) on \(Int(screen.frame.width)) at \(Int(placement.preferred)) -> \(action)") }
         self.placement = placement
         switch action {
@@ -107,7 +153,6 @@ final class CameraSpacer {
             look(after: Self.rereadTime)
         case .place(let preferred, let width):
             place(preferred: preferred, width: width)
-            look(after: Self.settleTime)
         case .resize(let width):
             item.length = length(for: width)
             look(after: Self.watchTime)

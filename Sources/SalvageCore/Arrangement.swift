@@ -226,12 +226,36 @@ public enum StrayRule {
     public static func belongsOnDesktop(level: Int, owner: String?) -> Bool {
         level == 0 || isPrompt(level: level, owner: owner)
     }
+}
 
-    /// Which apps to try now. The quick look for prompts leaves ordinary
-    /// windows alone, so it cannot use up their few tries early.
-    public static func toTry(owners: Set<Int32>, asking: Set<Int32>, attempts: [Int32: Int], promptsOnly: Bool) -> Set<Int32> {
-        (promptsOnly ? asking : owners).filter {
-            attempts[$0, default: 0] < (asking.contains($0) ? promptTries : windowTries)
+/// One app can have both an ordinary window and a prompt on the panel.
+public struct Stray: Hashable {
+    let pid: Int32
+    let isPrompt: Bool
+
+    public init(pid: Int32, isPrompt: Bool) {
+        self.pid = pid
+        self.isPrompt = isPrompt
+    }
+}
+
+public struct MoveAttempts {
+    private var counts: [Stray: Int] = [:]
+
+    public init() {}
+
+    /// Accessibility looks at the whole app once. Count only the kinds of
+    /// window we went looking for, even if none is ready to move yet.
+    public mutating func toTry(_ strays: [Stray], promptsOnly: Bool) -> Set<Int32> {
+        let present = Set(strays)
+        counts = counts.filter { present.contains($0.key) }
+        var pids = Set<Int32>()
+        for stray in present where !promptsOnly || stray.isPrompt {
+            let limit = stray.isPrompt ? StrayRule.promptTries : StrayRule.windowTries
+            guard counts[stray, default: 0] < limit else { continue }
+            counts[stray, default: 0] += 1
+            pids.insert(stray.pid)
         }
+        return pids
     }
 }

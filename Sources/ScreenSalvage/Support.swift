@@ -143,6 +143,19 @@ final class Settings {
         set { defaults.set(newValue, forKey: "confirmedSignature") }
     }
 
+    /// Goes back to the last confirmed area and text size, if there is one.
+    /// One that was tried out and not confirmed must not be what the next
+    /// login switches on.
+    func returnToConfirmed() {
+        guard let confirmed = confirmedSignature.flatMap(SafeArea.confirmed),
+              let size = TextSize.allCases.first(where: { Int(($0.density * 1000).rounded()) == confirmed.density }),
+              margins != confirmed.margins || (textSize ?? .standard) != size else { return }
+        margins = confirmed.margins
+        textSize = size
+        let m = confirmed.margins
+        Log.info("back to the last confirmed area: left \(m.left) right \(m.right) top \(m.top) bottom \(m.bottom)")
+    }
+
     /// Whether menu bar icons are kept out from behind the camera. On unless
     /// the person switches it off.
     var keepCameraClear: Bool {
@@ -186,6 +199,12 @@ final class Settings {
     var endedCleanly: Bool {
         get { defaults.object(forKey: "endedCleanly") == nil ? true : defaults.bool(forKey: "endedCleanly") }
         set { defaults.set(newValue, forKey: "endedCleanly") }
+    }
+
+    /// Set by a copy that was off when another copy took over from it.
+    var stayOffOnce: Bool {
+        get { defaults.bool(forKey: "stayOffOnce") }
+        set { defaults.set(newValue, forKey: "stayOffOnce") }
     }
 
     /// Recent starts that followed an unclean end. See `CrashLoop`.

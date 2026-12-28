@@ -93,4 +93,13 @@ public enum SafeArea {
         let d = Int((density * 1000).rounded())
         return "\(panel.width)x\(panel.height)|\(m.left),\(m.right),\(m.top),\(m.bottom)|\(d)"
     }
+
+    /// Reads the area and the density, in thousandths, back out of a signature.
+    public static func confirmed(_ signature: String) -> (margins: Margins, density: Int)? {
+        let parts = signature.split(separator: "|")
+        guard parts.count == 3, let density = Int(parts[2]) else { return nil }
+        let m = parts[1].split(separator: ",").compactMap { Int($0) }
+        guard m.count == 4 else { return nil }
+        return (Margins(left: m[0], right: m[1], top: m[2], bottom: m[3]), density)
+    }
 }
