@@ -1,0 +1,52 @@
+# Builds and tests on GitHub's own Macs, so no personal Mac is needed.
+# A downloadable DMG is attached to every run. It is not a public release.
+name: Mac build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Build and test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # macos-15 is the oldest macOS the app supports. xcode-27 is macOS 27.
+        os: [macos-15, xcode-27]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Show the Mac and Swift versions
+        run: sw_vers && swift --version
+      - name: Unit tests
+        run: swift test
+      - name: Build the app
+        run: ./scripts/build-app.sh
+      - name: Start the app without changing the display
+        run: build/ScreenSalvage.app/Contents/MacOS/ScreenSalvage --probe
+      - name: Build the DMG
+        run: ./scripts/make-dmg.sh
+      - name: Keep the DMG
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ScreenSalvage-${{ matrix.os }}
+          path: dist/ScreenSalvage.dmg
+          if-no-files-found: error
+      - name: EXPLORE live smoke
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 8
+        run: SMOKE_ONLY="on revert retry kill9 hang" ./scripts/smoke.sh
