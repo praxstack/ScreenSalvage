@@ -1,5 +1,7 @@
 # Builds and tests on GitHub's own Macs, so no personal Mac is needed.
 # A downloadable DMG is attached to every run. It is not a public release.
+# scripts/smoke.sh can't run here: these Macs have no built-in display, so the
+# app waits instead of switching on. Run it on a real MacBook.
 name: Mac build
 
 on:
@@ -45,8 +47,3 @@ jobs:
           name: ScreenSalvage-${{ matrix.os }}
           path: dist/ScreenSalvage.dmg
           if-no-files-found: error
-      - name: EXPLORE live smoke
-        if: always()
-        continue-on-error: true
-        timeout-minutes: 8
-        run: SMOKE_ONLY="on revert retry kill9 hang" ./scripts/smoke.sh
