@@ -1177,7 +1177,7 @@ final class SalvageSession {
         moving = true
         let token = GatherToken()
         gatherToken = token
-        WindowGatherer.gather(pids: pids, from: panel, into: virtualBounds(), sparing: guests?.frames ?? [:], token: token) { [weak self] moved in
+        WindowGatherer.gather(pids: pids, from: panel, into: virtualBounds(), sparing: guests?.framesByApp ?? [:], token: token) { [weak self] moved in
             if moved > 0 { Log.info("moved \(moved) window(s) onto the working desktop") }
             guard let self, self.gatherToken === token else { return }
             self.gatherToken = nil

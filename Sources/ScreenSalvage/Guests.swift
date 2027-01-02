@@ -24,8 +24,10 @@ final class GuestKeeper {
 
     /// The visible parts of the guests on the panel.
     private(set) var holes: [CGRect] = []
-    /// Where each app's guests are, so that ordinary sweeps leave them alone.
-    private(set) var frames: [pid_t: [CGRect]] = [:]
+    /// Where the guests are.
+    private(set) var frames: [CGRect] = []
+    /// The same by app, so that ordinary sweeps leave them alone.
+    private(set) var framesByApp: [pid_t: [CGRect]] = [:]
     /// Hidden windows that cannot be seen in full: still on the desktop, or
     /// reaching out of the working area.
     private(set) var waiting = 0
@@ -106,11 +108,12 @@ final class GuestKeeper {
 
     private func look(_ windows: [Found]) {
         let guests = windows.filter { $0.isGuest && isOn(panel, $0.frame) }
-        frames = Dictionary(grouping: guests, by: \.pid).mapValues { $0.map(\.frame) }
+        frames = guests.map(\.frame)
         waiting = windows.filter { $0.isGuest && isOn(map.desktop, $0.frame) }.count
             + guests.filter { !GuestMap.fits($0.frame, in: map.area) }.count
         // The menus and sheets of a guest open beside it on the panel.
-        let owners = Set(guests.map(\.pid))
+        framesByApp = Dictionary(grouping: guests, by: \.pid).mapValues { $0.map(\.frame) }
+        let owners = Set(framesByApp.keys)
         var open = windows
             .filter { owners.contains($0.pid) && isOn(panel, $0.frame) }
             .map { $0.frame.intersection(map.area) }
