@@ -33,11 +33,14 @@ final class GuestKeeper {
     private let panel: CGRect
     private let map: GuestMap
     private let room: () -> CGRect
-    private var tries: [CGWindowID: Int] = [:]
+    private enum Errand { case show, makeWay, goHome, leave }
+    private var tries: [CGWindowID: [Errand: Int]] = [:]
     /// Windows that Accessibility knows as such. See `GuestRule.highLevels`.
     private var confirmed: Set<CGWindowID> = []
     /// Where guests were before they made way for a macOS password box.
     private var homes: [CGWindowID: CGRect] = [:]
+    /// Guests that would not shrink to make way.
+    private var stubborn: Set<CGWindowID> = []
     private var pointer = GuestPointer()
     private var ticks = 0
     private var token = GatherToken()
@@ -74,7 +77,6 @@ final class GuestKeeper {
     func scan() {
         let windows = windows()
         let present = Set(windows.map(\.id))
-        confirmed.formIntersection(present)
         homes = homes.filter { present.contains($0.key) }
         look(windows)
         let guests = windows.filter(\.isGuest)
@@ -83,9 +85,15 @@ final class GuestKeeper {
               !CGEventSource.buttonState(.combinedSessionState, button: .left) else { return }
         let space = room()
         let prompts = promptsOnPanel(windows)
+        if prompts.isEmpty { stubborn = [] }
         for guest in guests {
             let onDesktop = isOn(map.desktop, guest.frame), onPanel = isOn(panel, guest.frame)
             guard onDesktop || onPanel else { continue }
+            // It made way, perhaps over the edge, and waits there.
+            if onPanel, homes[guest.id] != nil, !prompts.isEmpty, !prompts.contains(where: { $0.intersects(guest.frame) }) {
+                tries[guest.id] = nil
+                continue
+            }
             var target = guest.frame
             if onDesktop {
                 target = map.placed(guest.frame, in: space)
@@ -94,40 +102,42 @@ final class GuestKeeper {
             }
             // Closing the opening hides other guests behind a password box.
             // One that is above the picture has to step aside instead.
-            var makesWay = false, goesHome = false
+            var errand = Errand.show
             if GuestRule.coversPicture(level: guest.level) {
                 if prompts.contains(where: { $0.intersects(target) }) {
                     if homes[guest.id] == nil { homes[guest.id] = target }
-                    target = GuestMap.aside(target, from: prompts, in: space)
-                    makesWay = true
+                    target = stubborn.contains(guest.id)
+                        ? GuestMap.beside(guest.frame, prompts, in: space)
+                        : GuestMap.aside(target, from: prompts, in: space)
+                    errand = .makeWay
                 } else if prompts.isEmpty, onPanel, let home = homes[guest.id] {
                     target = GuestMap.fitted(home, in: space)
-                    goesHome = true
+                    errand = .goHome
                 }
             }
             if onPanel, isShown(guest), WindowGatherer.same(target, guest.frame) {
                 tries[guest.id] = nil
-                if goesHome { homes[guest.id] = nil }
+                if errand == .goHome { homes[guest.id] = nil }
                 continue
             }
             // Its place is remembered until it is back there, or will not go.
-            if attempt(guest, to: target, in: panel, tells: !makesWay && !goesHome, goesHome: goesHome) { return }
-            if goesHome { homes[guest.id] = nil }
+            if attempt(guest, to: target, errand) { return }
+            if errand == .goHome { homes[guest.id] = nil }
         }
         // macOS boxes aside, only windows at the ordinary level are swept back
         // to the desktop. Any other one brought here goes back from here.
         for window in windows where !window.isGuest && window.level != 0 && confirmed.contains(window.id) && isOn(panel, window.frame) {
             let target = GuestMap(desktop: map.area, area: map.desktop).placed(window.frame, in: map.desktop)
-            if attempt(window, to: target, in: map.desktop, tells: false) { return }
+            if attempt(window, to: target, .leave) { return }
         }
     }
 
     /// False when it was tried often enough.
-    private func attempt(_ window: Found, to target: CGRect, in display: CGRect, tells: Bool, goesHome: Bool = false) -> Bool {
-        let count = tries[window.id, default: 0]
+    private func attempt(_ window: Found, to target: CGRect, _ errand: Errand) -> Bool {
+        let count = tries[window.id]?[errand] ?? 0
         guard count < GuestRule.tries else { return false }
-        tries[window.id] = count + 1
-        move(window, to: target, toPanel: display == panel, tells: tells && count + 1 == GuestRule.tries, goesHome: goesHome)
+        tries[window.id, default: [:]][errand] = count + 1
+        move(window, to: target, errand, lastTry: count + 1 == GuestRule.tries)
         return true
     }
 
@@ -188,7 +198,7 @@ final class GuestKeeper {
         }
     }
 
-    private func move(_ guest: Found, to target: CGRect, toPanel: Bool, tells: Bool, goesHome: Bool) {
+    private func move(_ guest: Found, to target: CGRect, _ errand: Errand, lastTry: Bool) {
         moving = true
         let token = self.token
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -198,11 +208,12 @@ final class GuestKeeper {
                 self.moving = false
                 switch outcome {
                 case .moved:
-                    if goesHome { self.homes[guest.id] = nil }
-                    if toPanel, self.confirmed.insert(guest.id).inserted { Log.info("showing a window that hides from screen capture") }
+                    if errand == .goHome { self.homes[guest.id] = nil }
+                    if errand != .leave, self.confirmed.insert(guest.id).inserted { Log.info("showing a window that hides from screen capture") }
                     self.look(self.windows())
                 case .refused:
-                    guard tells else { return }
+                    if errand == .makeWay { self.stubborn.insert(guest.id) }
+                    guard errand == .show, lastTry else { return }
                     let name = NSRunningApplication(processIdentifier: guest.pid)?.localizedName ?? "An app"
                     Log.info("a window that hides from screen capture could not be moved")
                     self.onRefused?(name)

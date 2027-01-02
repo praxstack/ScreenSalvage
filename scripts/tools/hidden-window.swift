@@ -190,6 +190,8 @@ var flags: Int32 = 0
 let home = here()
 if level < 1000 { patch.orderFrontRegardless() }
 pause(0.5)
+for stubborn in level < 1000 ? [false] : [false, true] {
+if stubborn { print("   the same with a window that will not shrink:"); window.minSize = window.frame.size }
 alert = CFUserNotificationCreate(nil, 20, kCFUserNotificationNoteAlertLevel, &flags, [
     kCFUserNotificationAlertHeaderKey: "ScreenSalvage check", kCFUserNotificationAlertMessageKey: "This closes by itself.",
 ] as CFDictionary)
@@ -204,7 +206,8 @@ if level < 1000 {
         let scale = shown.width / desktop.width
         let picture = CGRect(x: shown.minX + (box.minX - desktop.minX) * scale, y: shown.minY + (box.minY - desktop.minY) * scale, width: box.width * scale, height: box.height * scale)
         check("it was in the way of a macOS box", home.intersects(picture))
-        check("and steps aside for it", !here().intersects(picture) && shown.insetBy(dx: -2, dy: -2).contains(here()), "\(here())")
+        // One that will not shrink may hang over the edge, but not cover the box.
+        check("and steps aside for it", !here().intersects(picture) && (stubborn || shown.insetBy(dx: -2, dy: -2).contains(here())), "\(here())")
     } else {
         check("a macOS box was found on the desktop", false, box.map { "\($0)" } ?? "none")
     }
@@ -216,16 +219,19 @@ if level < 1000 {
 } else {
     check("and it is back afterwards", wait(3) { hypot(here().midX - home.midX, here().midY - home.midY) < 4 } != nil, "\(here())")
 }
+pause(1.5)
+}
+window.minSize = NSSize(width: 100, height: 100)
 patch.orderOut(nil)
 
 // One that is larger than the panel's working area fills it, and stays.
 window.setFrame(NSRect(x: desktop.minX + 170, y: mainHeight - desktop.maxY + 60, width: 1500, height: 950), display: true)
-let filled = wait(6) { panel.contains(centre(here())) && shown.insetBy(dx: -2, dy: -2).contains(here()) }
+let filled = wait(8) { here().width > 1200 && panel.contains(centre(here())) && shown.insetBy(dx: -2, dy: -2).contains(here()) }
 pause(3)
 patch.setFrameOrigin(NSPoint(x: window.frame.midX - 50, y: window.frame.midY - 50))
 patch.orderFrontRegardless()
 pause(0.6)
-check("a large one fits in and stays", filled != nil && shown.insetBy(dx: -2, dy: -2).contains(here()) && isGreen(panelID, at: centre(flipped(patch.frame))) == true, "\(here())")
+check("a large one fits in and stays", filled != nil && here().width > 1200 && shown.insetBy(dx: -2, dy: -2).contains(here()) && isGreen(panelID, at: centre(flipped(patch.frame))) == true, "\(here())")
 patch.orderOut(nil)
 
 // No longer hidden: an ordinary window again, so it goes back.

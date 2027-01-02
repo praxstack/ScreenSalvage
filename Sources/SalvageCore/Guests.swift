@@ -127,6 +127,20 @@ public struct GuestMap: Equatable {
         return best?.frame ?? fitted(frame, in: room)
     }
 
+    /// For a window that will not shrink: beside all of `boxes` at its own size,
+    /// where most of it stays in `room`. The rest hangs over the edge.
+    public static func beside(_ frame: CGRect, _ boxes: [CGRect], in room: CGRect, gap: CGFloat = 12) -> CGRect {
+        guard let first = boxes.first else { return frame }
+        let box = boxes.dropFirst().reduce(first) { $0.union($1) }.insetBy(dx: -gap, dy: -gap)
+        let inside = fitted(frame, in: room).origin
+        let spots = [
+            CGPoint(x: box.minX - frame.width, y: inside.y), CGPoint(x: box.maxX, y: inside.y),
+            CGPoint(x: inside.x, y: box.maxY), CGPoint(x: inside.x, y: box.minY - frame.height),
+        ].map { CGRect(origin: $0, size: frame.size) }
+        func seen(_ r: CGRect) -> CGFloat { let part = r.intersection(room); return part.isNull ? 0 : part.width * part.height }
+        return spots.max { seen($0) < seen($1) } ?? frame
+    }
+
     public static func fits(_ frame: CGRect, in room: CGRect, slack: CGFloat = 2) -> Bool {
         room.insetBy(dx: -slack, dy: -slack).contains(frame)
     }

@@ -59,6 +59,15 @@ final class GuestTests: XCTestCase {
         XCTAssertEqual(GuestMap.aside(clear, from: [box], in: map.area), clear)
     }
 
+    func testAWindowThatWillNotShrinkHangsOverTheEdge() {
+        let room = CGRect(x: 0, y: 0, width: 1000, height: 800)
+        let boxes = [CGRect(x: 400, y: 200, width: 200, height: 200)]
+        let moved = GuestMap.beside(CGRect(x: 100, y: 100, width: 800, height: 600), boxes, in: room)
+        XCTAssertEqual(moved.size, CGSize(width: 800, height: 600))
+        XCTAssertFalse(moved.intersects(boxes[0]))
+        XCTAssertEqual(moved.origin, CGPoint(x: 100, y: 412))
+    }
+
     func testAWindowStepsAsideForAllBoxesAtOnce() {
         let room = CGRect(x: 0, y: 0, width: 1000, height: 800)
         let boxes = [CGRect(x: 300, y: 300, width: 200, height: 200), CGRect(x: 650, y: 300, width: 200, height: 200)]
