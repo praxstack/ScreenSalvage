@@ -578,20 +578,24 @@ if [ -z "$HIDDEN" ]; then
 elif [ -n "$LOCK_FLAG" ] || ! echo "$probe" | grep -q "accessibility allowed: true"; then
     skip "window hidden from capture" "needs an unlocked screen and the Accessibility permission"
 else
-    start hidden --on --no-confirm --auto-quit 45
-    if await "$OUT/hidden.log" "first frame on screen" 8; then
+    # Once at the ordinary level, once above everything, the picture included.
+    for level in 0 1001; do
+    name="hidden-$level"; where=""; [ "$level" = 0 ] || where=" (above everything)"
+    start "$name" --on --no-confirm --auto-quit 45
+    if await "$OUT/$name.log" "first frame on screen" 8; then
         sleep 1
-        said="$("$HIDDEN" "$MARGINS" 2>&1)"; code=$?
+        said="$("$HIDDEN" "$MARGINS" "$level" 2>&1)"; code=$?
         case "$code" in
-            0) pass "a window hidden from capture can be seen and used" "$said" ;;
-            3) skip "window hidden from capture" "$said" ;;
-            *) fail "a window hidden from capture can be seen and used" "$said" "$(tail -3 "$OUT/hidden.log")" ;;
+            0) pass "a window hidden from capture$where can be seen and used" "$said" ;;
+            3) skip "window hidden from capture$where" "$said" ;;
+            *) fail "a window hidden from capture$where can be seen and used" "$said" "$(tail -3 "$OUT/$name.log")" ;;
         esac
         kill -TERM "$PID" 2>/dev/null; finish 15
-        restored "window hidden from capture"
+        restored "window hidden from capture$where"
     else
-        kill "$PID" 2>/dev/null; finish; fail "window hidden from capture: never switched on" "$(tail -3 "$OUT/hidden.log")"
+        kill "$PID" 2>/dev/null; finish; fail "window hidden from capture$where: never switched on" "$(tail -3 "$OUT/$name.log")"
     fi
+    done
 fi
 fi # hidden
 

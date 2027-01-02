@@ -1377,6 +1377,18 @@ enum WindowGatherer {
         return placed == .success
     }
 
+    static func resize(_ window: AXUIElement, to size: CGSize) {
+        var size = size
+        guard let value = AXValueCreate(.cgSize, &size) else { return }
+        AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, value)
+    }
+
+    static func place(_ window: AXUIElement, at origin: CGPoint) {
+        var origin = origin
+        guard let value = AXValueCreate(.cgPoint, &origin) else { return }
+        AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, value)
+    }
+
     private static func flag(_ element: AXUIElement, _ attribute: String) -> Bool {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else { return false }

@@ -18,9 +18,64 @@ final class GuestTests: XCTestCase {
         XCTAssertTrue(GuestRule.isGuest(sharing: 0, level: 0))
         XCTAssertTrue(GuestRule.isGuest(sharing: 0, level: 8))
         XCTAssertFalse(GuestRule.isGuest(sharing: 1, level: 0))
-        XCTAssertFalse(GuestRule.isGuest(sharing: 0, level: 25))
-        XCTAssertFalse(GuestRule.isGuest(sharing: 0, level: 1000))
         XCTAssertFalse(GuestRule.isGuest(sharing: 0, level: 8, owner: "com.apple.SecurityAgent"))
+    }
+
+    func testHighWindowsThatHideAreGuestsOnceConfirmed() {
+        for level in [25, 101, 1000, 1001] {
+            XCTAssertTrue(GuestRule.isGuest(sharing: 0, level: level, owner: "org.example.notes"))
+            XCTAssertTrue(GuestRule.isGuest(sharing: 0, level: level))
+            XCTAssertFalse(GuestRule.isGuest(sharing: 1, level: level, owner: "org.example.notes"))
+            XCTAssertFalse(GuestRule.isGuest(sharing: 0, level: level, owner: "com.apple.dock"))
+            XCTAssertFalse(GuestRule.isGuest(sharing: 0, level: level, owner: "com.apple.SecurityAgent"))
+            XCTAssertTrue(GuestRule.needsConfirming(level: level))
+        }
+        XCTAssertFalse(GuestRule.needsConfirming(level: 8))
+        XCTAssertFalse(GuestRule.isGuest(sharing: 0, level: 1500))
+        XCTAssertFalse(GuestRule.isGuest(sharing: 0, level: -1))
+        XCTAssertFalse(GuestRule.coversPicture(level: 101))
+        XCTAssertTrue(GuestRule.coversPicture(level: 1001))
+    }
+
+    func testAHighWindowOverTheWholeDisplayIsAVeil() {
+        XCTAssertTrue(GuestRule.isVeil(map.desktop, level: 1001, display: map.desktop))
+        XCTAssertFalse(GuestRule.isVeil(map.desktop, level: 0, display: map.desktop))
+        XCTAssertFalse(GuestRule.isVeil(CGRect(x: 0, y: 0, width: 1840, height: 400), level: 1001, display: map.desktop))
+    }
+
+    func testAWindowStepsAsideForAPasswordBox() {
+        let box = CGRect(x: -900, y: 1400, width: 300, height: 250)
+        let window = CGRect(x: -1000, y: 1350, width: 500, height: 400)
+        let moved = GuestMap.aside(window, from: [box], in: map.area)
+        XCTAssertEqual(moved.size, window.size)
+        XCTAssertFalse(moved.intersects(box))
+        XCTAssertTrue(GuestMap.fits(moved, in: map.area))
+        // Too big to fit beside it: it shrinks.
+        let small = GuestMap.aside(CGRect(x: -1300, y: 1160, width: 1200, height: 800), from: [box], in: map.area)
+        XCTAssertFalse(small.intersects(box))
+        XCTAssertTrue(GuestMap.fits(small, in: map.area))
+        // Not in the way: it stays.
+        let clear = CGRect(x: -400, y: 1200, width: 300, height: 200)
+        XCTAssertEqual(GuestMap.aside(clear, from: [box], in: map.area), clear)
+    }
+
+    func testAWindowThatWillNotShrinkHangsOverTheEdge() {
+        let room = CGRect(x: 0, y: 0, width: 1000, height: 800)
+        let boxes = [CGRect(x: 400, y: 200, width: 200, height: 200)]
+        let moved = GuestMap.beside(CGRect(x: 100, y: 100, width: 800, height: 600), boxes, in: room)
+        XCTAssertEqual(moved.size, CGSize(width: 800, height: 600))
+        XCTAssertFalse(moved.intersects(boxes[0]))
+        XCTAssertEqual(moved.origin, CGPoint(x: 100, y: 412))
+    }
+
+    func testAWindowStepsAsideForAllBoxesAtOnce() {
+        let room = CGRect(x: 0, y: 0, width: 1000, height: 800)
+        let boxes = [CGRect(x: 300, y: 300, width: 200, height: 200), CGRect(x: 650, y: 300, width: 200, height: 200)]
+        let moved = GuestMap.aside(CGRect(x: 250, y: 200, width: 500, height: 400), from: boxes, in: room)
+        XCTAssertFalse(boxes.contains { $0.intersects(moved) })
+        XCTAssertTrue(GuestMap.fits(moved, in: room, slack: 0))
+        // No room at all: it stays inside.
+        XCTAssertEqual(GuestMap.aside(room, from: [room], in: room), room)
     }
 
     func testTheAreaLeavesOutTheDamagedStrips() {
