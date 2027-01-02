@@ -8,11 +8,30 @@ import CoreGraphics
 public enum GuestRule {
     /// kCGWindowSharingState of a window that may not be captured.
     public static let hidden = 0
-    /// Windows from the Dock's level up are overlays, menus and the like.
+    /// Ordinary and floating windows.
     public static let levels = 0..<20
+    /// From the Dock's level up most things are overlays, menus and the like,
+    /// but some apps keep the window one works in up here. Such a window is a
+    /// guest only once Accessibility has confirmed that it is a window.
+    public static let highLevels = 20..<1500
+    /// The level of the picture on the panel. A window above it covers the
+    /// picture whether or not there is an opening for it.
+    public static let pictureLevel = 1000
 
     public static func isGuest(sharing: Int, level: Int, owner: String? = nil) -> Bool {
-        sharing == hidden && levels.contains(level) && !StrayRule.isPrompt(level: level, owner: owner)
+        guard sharing == hidden, !StrayRule.isPrompt(level: level, owner: owner) else { return false }
+        if levels.contains(level) { return true }
+        // Up here macOS keeps its own things: the Dock, the menu bar, and so on.
+        return highLevels.contains(level) && owner?.hasPrefix("com.apple.") != true
+    }
+
+    public static func needsConfirming(level: Int) -> Bool { highLevels.contains(level) }
+    public static func coversPicture(level: Int) -> Bool { level >= pictureLevel }
+
+    /// A high window over (nearly) a whole display is a veil, such as a dimmer
+    /// or a drawing layer. An opening for it would take the picture away.
+    public static func isVeil(_ frame: CGRect, level: Int, display: CGRect) -> Bool {
+        needsConfirming(level: level) && frame.width >= display.width * 0.9 && frame.height >= display.height * 0.9
     }
 
     /// How often to ask an app to move its window before leaving it alone.
@@ -77,6 +96,24 @@ public struct GuestMap: Equatable {
             width: width,
             height: height
         )
+    }
+
+    /// Where a window goes so that it does not cover `box`: into the free part
+    /// of `room` beside it that lets it keep most of its size, then the nearest.
+    public static func aside(_ frame: CGRect, from box: CGRect, in room: CGRect, gap: CGFloat = 12) -> CGRect {
+        let wide = box.insetBy(dx: -gap, dy: -gap).intersection(room)
+        guard !wide.isNull, frame.intersects(box) else { return fitted(frame, in: room) }
+        let free = [
+            CGRect(x: room.minX, y: room.minY, width: wide.minX - room.minX, height: room.height),
+            CGRect(x: wide.maxX, y: room.minY, width: room.maxX - wide.maxX, height: room.height),
+            CGRect(x: room.minX, y: room.minY, width: room.width, height: wide.minY - room.minY),
+            CGRect(x: room.minX, y: wide.maxY, width: room.width, height: room.maxY - wide.maxY),
+        ].filter { $0.width >= 1 && $0.height >= 1 }.map { fitted(frame, in: $0) }
+        func distance(_ r: CGRect) -> CGFloat { hypot(r.midX - frame.midX, r.midY - frame.midY) }
+        return free.max {
+            let a = $0.width * $0.height, b = $1.width * $1.height
+            return a == b ? distance($0) > distance($1) : a < b
+        } ?? fitted(frame, in: room)
     }
 
     public static func fits(_ frame: CGRect, in room: CGRect, slack: CGFloat = 2) -> Bool {
