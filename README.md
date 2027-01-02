@@ -82,6 +82,8 @@ swift test                 # unit tests: geometry, layout planning, retry and re
 
 `smoke.sh` switches the real displays on and off and prints what it saw for each check: the layout while on, the layout after a `kill -9`, the exit code of a frozen app, the retry times. Quit ScreenSalvage before you run it. `SMOKE_IGNORE_LOCK=1 ./scripts/smoke.sh` runs it behind a locked screen: that skips the two checks that need a visible desktop (the stop shortcut and the still screen) and adds one that lets the displays fall asleep and wakes them. `smoke.sh --agent` checks the installed app instead: that launchd runs it, restarts it after a kill, and leaves it alone after a clean quit.
 
+No Mac at hand? Every pull request and every push to `main` is tested and built on GitHub's Macs (macOS 15 and macOS 27) by [`mac.yml`](.github/workflows/mac.yml), with the DMG attached to the run under **Actions → Mac build → Artifacts**. The live checks in `smoke.sh` still need a real MacBook, because those Macs have no built-in display.
+
 Needs Xcode 16 or later. The script signs with your Apple Development identity if you have one, so macOS keeps the permissions across rebuilds.
 
 `build/ScreenSalvage.app/Contents/MacOS/ScreenSalvage --probe` prints the layout it would apply and changes nothing.
