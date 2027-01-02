@@ -24,8 +24,10 @@ final class GuestKeeper {
 
     /// The visible parts of the guests on the panel.
     private(set) var holes: [CGRect] = []
-    /// Where the guests are, so that ordinary sweeps leave them alone.
+    /// Where the guests are.
     private(set) var frames: [CGRect] = []
+    /// The same by app, so that ordinary sweeps leave them alone.
+    private(set) var framesByApp: [pid_t: [CGRect]] = [:]
     /// Hidden windows that cannot be seen in full: still on the desktop, or
     /// reaching out of the working area.
     private(set) var waiting = 0
@@ -66,6 +68,12 @@ final class GuestKeeper {
         return pointer.step(at: location, buttonDown: buttonDown, panel: panel, map: map, holes: holes)
     }
 
+    /// The person asked for their windows: ask the apps that refused once more.
+    func retry() {
+        tries.removeAll()
+        scan()
+    }
+
     /// Asked twice a second: looks for new guests and keeps the others in view.
     func scan() {
         let windows = Self.windows()
@@ -104,7 +112,8 @@ final class GuestKeeper {
         waiting = windows.filter { $0.isGuest && isOn(map.desktop, $0.frame) }.count
             + guests.filter { !GuestMap.fits($0.frame, in: map.area) }.count
         // The menus and sheets of a guest open beside it on the panel.
-        let owners = Set(guests.map(\.pid))
+        framesByApp = Dictionary(grouping: guests, by: \.pid).mapValues { $0.map(\.frame) }
+        let owners = Set(framesByApp.keys)
         var open = windows
             .filter { owners.contains($0.pid) && isOn(panel, $0.frame) }
             .map { $0.frame.intersection(map.area) }

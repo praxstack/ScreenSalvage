@@ -113,6 +113,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// stop from the macOS screen sharing menu.
     private var comeBackTimer: Timer?
     private var comeBackLeft = 0
+    /// A notice that came up during the countdown and waits for its end.
+    private var afterComeBack: (() -> Void)?
     /// Asked to come back that way, but not on yet: a lock can hold it up.
     private var comingBack = false
     /// When the working area last came back that way.
@@ -368,6 +370,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if session.isBusy || justSwitchedOff || session.state == .on || session.wanted {
             if comeBackTimer != nil {
                 // Off was asked for while it was about to come back.
+                Log.info("staying off: that was asked for during the countdown")
                 cancelComeBack()
                 closeNotice()
             }
@@ -532,6 +535,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func tell(_ title: String, detail: String, quiet: Bool = false) {
         Log.info("notice: \(title). \(detail)")
         guard !headless else { return }
+        // The countdown's notice holds "Stay Off", so it is not replaced.
+        guard comeBackTimer == nil else {
+            afterComeBack = { [weak self] in self?.tell(title, detail: detail, quiet: quiet) }
+            return
+        }
         closeNotice()
         notice = NoticePanel(title: title, detail: detail, quiet: quiet, centredIn: workingRect()) { [weak self] in
             self?.notice = nil
@@ -590,6 +598,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func cancelComeBack() {
         comeBackTimer?.invalidate()
         comeBackTimer = nil
+        guard let next = afterComeBack else { return }
+        afterComeBack = nil
+        // The displays may be about to switch. The notice comes after that.
+        DispatchQueue.main.async { [weak self] in self?.session.whenIdle(next) }
     }
 
     private func closeNotice() {

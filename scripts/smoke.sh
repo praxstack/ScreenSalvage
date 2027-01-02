@@ -5,7 +5,7 @@
 #   scripts/smoke.sh            checks on the build in build/
 #   SMOKE_ONLY="camera keys" scripts/smoke.sh   only the checks named
 #                               (on revert stayoff lock stop retry giveup kill9 hang plug
-#                               sibling camera prompt keys still nap)
+#                               sibling camera prompt hidden keys still nap)
 #   scripts/smoke.sh --agent    checks on the installed app and its launchd agent
 #
 # The first form needs no ScreenSalvage copy to be running. Settings used by
@@ -87,6 +87,14 @@ PY
 
 # True when this check was asked for: all of them unless SMOKE_ONLY names some.
 want() { [ -z "${SMOKE_ONLY:-}" ] && return 0; case " $SMOKE_ONLY " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
+
+# Sets KEY to the tool that presses the stop shortcut, or to nothing.
+build_key() {
+    KEY=".build/press-shortcut"
+    if [ ! -x "$KEY" ] || [ scripts/tools/press-shortcut.swift -nt "$KEY" ]; then
+        swiftc -O scripts/tools/press-shortcut.swift -o "$KEY" 2> "$OUT/key-build.log" || KEY=""
+    fi
+}
 
 displays_in() { echo "$1" | tr '|' '\n' | grep -c .; }
 
@@ -306,6 +314,26 @@ if await "$OUT/stop.log" "first frame on screen" 8; then
     fi
 else
     kill "$PID" 2>/dev/null; finish; fail "stop: never switched on" "$(tail -3 "$OUT/stop.log")"
+fi
+# "Off" pressed while the stop is still restoring the screens: it stays off.
+# A press that lands a moment later meets the countdown, and must end that.
+build_key
+if [ -n "$LOCK_FLAG" ] || [ -z "$KEY" ] || ! echo "$probe" | grep -q "accessibility allowed: true"; then
+    skip "off pressed during a stop" "needs an unlocked screen and the Accessibility permission"
+else
+    start stopoff --on --no-confirm --auto-quit 20
+    if await "$OUT/stopoff.log" "first frame on screen" 8; then
+        sleep 1
+        kill -INFO "$PID"; "$KEY"
+        finish
+        if grep -q "staying off: " "$OUT/stopoff.log" && [ "$(grep -c "first frame on screen" "$OUT/stopoff.log")" -eq 1 ] && grep -q "report: state=off" "$OUT/stopoff.log"; then
+            restored "stopoff" && pass "off pressed during a stop from the sharing menu: stays off" "$(evidence "$OUT/stopoff.log" 'staying off: ')" "$(evidence "$OUT/stopoff.log" 'report: ')"
+        else
+            fail "off pressed during a stop from the sharing menu: stays off" "$(tail -4 "$OUT/stopoff.log")"
+        fi
+    else
+        kill "$PID" 2>/dev/null; finish; fail "stopoff: never switched on" "$(tail -3 "$OUT/stopoff.log")"
+    fi
 fi
 fi # stop
 
@@ -597,10 +625,7 @@ fi # hidden
 
 # 10. The stop shortcut, and a double press.
 if want keys; then
-KEY=".build/press-shortcut"
-if [ ! -x "$KEY" ] || [ scripts/tools/press-shortcut.swift -nt "$KEY" ]; then
-    swiftc -O scripts/tools/press-shortcut.swift -o "$KEY" 2> "$OUT/key-build.log" || KEY=""
-fi
+build_key
 if [ -n "$LOCK_FLAG" ]; then
     skip "stop shortcut" "the screen is locked, so key presses go to the lock screen"
 elif [ -z "$KEY" ] || ! echo "$probe" | grep -q "accessibility allowed: true"; then

@@ -121,6 +121,7 @@ Terms used above:
 - Some windows hide from screen capture, such as the browser window in which you log in for Claude. The picture cannot include them, so ScreenSalvage puts the real window in the working area instead. It stays hidden from screenshots and recordings. It looks a little larger than the rest and stays in front of other windows until you close or minimize it. If an app does not let its window be moved, ScreenSalvage tells you to switch to the full screen.
 - Copy-protected video (some streaming services) may show as a black rectangle, because macOS keeps it out of every screen capture. Play it on an external monitor, or switch ScreenSalvage off for the film. Not tested here.
 - ⌘⇧3 saves an extra picture, of the panel itself.
+- A menu that a window hidden from screen capture opens near the edge of the working area can be cut off there, because macOS places it and ScreenSalvage cannot move it. Move the window away from the edge to see all of it.
 - It depends on `CGVirtualDisplay`, a part of macOS that Apple does not document and could change.
 - Run only one app of this kind at a time. ScreenSalvage refuses to switch on while its sibling, ScreenSalvage CX, has its desktop on.
 
