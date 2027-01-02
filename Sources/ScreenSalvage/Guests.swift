@@ -94,22 +94,25 @@ final class GuestKeeper {
             }
             // Closing the opening hides other guests behind a password box.
             // One that is above the picture has to step aside instead.
-            var makesWay = false
+            var makesWay = false, goesHome = false
             if GuestRule.coversPicture(level: guest.level) {
-                if let prompt = prompts.first(where: { $0.intersects(target) }) {
+                if prompts.contains(where: { $0.intersects(target) }) {
                     if homes[guest.id] == nil { homes[guest.id] = target }
-                    target = GuestMap.aside(target, from: prompt, in: space)
+                    target = GuestMap.aside(target, from: prompts, in: space)
                     makesWay = true
-                } else if prompts.isEmpty, onPanel, let home = homes.removeValue(forKey: guest.id) {
+                } else if prompts.isEmpty, onPanel, let home = homes[guest.id] {
                     target = GuestMap.fitted(home, in: space)
-                    makesWay = true
+                    goesHome = true
                 }
             }
             if onPanel, isShown(guest), WindowGatherer.same(target, guest.frame) {
                 tries[guest.id] = nil
+                if goesHome { homes[guest.id] = nil }
                 continue
             }
-            if attempt(guest, to: target, in: panel, tells: !makesWay) { return }
+            // Its place is remembered until it is back there, or will not go.
+            if attempt(guest, to: target, in: panel, tells: !makesWay && !goesHome, goesHome: goesHome) { return }
+            if goesHome { homes[guest.id] = nil }
         }
         // macOS boxes aside, only windows at the ordinary level are swept back
         // to the desktop. Any other one brought here goes back from here.
@@ -120,11 +123,11 @@ final class GuestKeeper {
     }
 
     /// False when it was tried often enough.
-    private func attempt(_ window: Found, to target: CGRect, in display: CGRect, tells: Bool) -> Bool {
+    private func attempt(_ window: Found, to target: CGRect, in display: CGRect, tells: Bool, goesHome: Bool = false) -> Bool {
         let count = tries[window.id, default: 0]
         guard count < GuestRule.tries else { return false }
         tries[window.id] = count + 1
-        move(window, to: target, toPanel: display == panel, tells: tells && count + 1 == GuestRule.tries)
+        move(window, to: target, toPanel: display == panel, tells: tells && count + 1 == GuestRule.tries, goesHome: goesHome)
         return true
     }
 
@@ -178,13 +181,14 @@ final class GuestKeeper {
             return Found(
                 id: id, pid: pid, level: level, frame: frame,
                 isGuest: big && GuestRule.isGuest(sharing: sharing, level: level, owner: owner)
-                    && !GuestRule.isVeil(frame, level: level, display: isOn(panel, frame) ? panel : map.desktop),
+                    // A window that fills the panel may have been brought there.
+                    && !(!confirmed.contains(id) && GuestRule.isVeil(frame, level: level, display: isOn(panel, frame) ? panel : map.desktop)),
                 isPrompt: big && StrayRule.isPrompt(level: level, owner: owner)
             )
         }
     }
 
-    private func move(_ guest: Found, to target: CGRect, toPanel: Bool, tells: Bool) {
+    private func move(_ guest: Found, to target: CGRect, toPanel: Bool, tells: Bool, goesHome: Bool) {
         moving = true
         let token = self.token
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -194,6 +198,7 @@ final class GuestKeeper {
                 self.moving = false
                 switch outcome {
                 case .moved:
+                    if goesHome { self.homes[guest.id] = nil }
                     if toPanel, self.confirmed.insert(guest.id).inserted { Log.info("showing a window that hides from screen capture") }
                     self.look(self.windows())
                 case .refused:
@@ -230,6 +235,7 @@ final class GuestKeeper {
             if abs(now.width - target.width) >= 2 || abs(now.height - target.height) >= 2 {
                 WindowGatherer.resize(window, to: target.size)
                 usleep(300_000)
+                if token.isCancelled { break }
             }
             WindowGatherer.place(window, at: target.origin)
         }

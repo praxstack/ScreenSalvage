@@ -218,6 +218,16 @@ if level < 1000 {
 }
 patch.orderOut(nil)
 
+// One that is larger than the panel's working area fills it, and stays.
+window.setFrame(NSRect(x: desktop.minX + 170, y: mainHeight - desktop.maxY + 60, width: 1500, height: 950), display: true)
+let filled = wait(6) { panel.contains(centre(here())) && shown.insetBy(dx: -2, dy: -2).contains(here()) }
+pause(3)
+patch.setFrameOrigin(NSPoint(x: window.frame.midX - 50, y: window.frame.midY - 50))
+patch.orderFrontRegardless()
+pause(0.6)
+check("a large one fits in and stays", filled != nil && shown.insetBy(dx: -2, dy: -2).contains(here()) && isGreen(panelID, at: centre(flipped(patch.frame))) == true, "\(here())")
+patch.orderOut(nil)
+
 // No longer hidden: an ordinary window again, so it goes back.
 window.sharingType = .readOnly
 let back = wait(6) { desktop.contains(centre(here())) }

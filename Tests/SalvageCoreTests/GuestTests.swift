@@ -46,17 +46,27 @@ final class GuestTests: XCTestCase {
     func testAWindowStepsAsideForAPasswordBox() {
         let box = CGRect(x: -900, y: 1400, width: 300, height: 250)
         let window = CGRect(x: -1000, y: 1350, width: 500, height: 400)
-        let moved = GuestMap.aside(window, from: box, in: map.area)
+        let moved = GuestMap.aside(window, from: [box], in: map.area)
         XCTAssertEqual(moved.size, window.size)
         XCTAssertFalse(moved.intersects(box))
         XCTAssertTrue(GuestMap.fits(moved, in: map.area))
         // Too big to fit beside it: it shrinks.
-        let small = GuestMap.aside(CGRect(x: -1300, y: 1160, width: 1200, height: 800), from: box, in: map.area)
+        let small = GuestMap.aside(CGRect(x: -1300, y: 1160, width: 1200, height: 800), from: [box], in: map.area)
         XCTAssertFalse(small.intersects(box))
         XCTAssertTrue(GuestMap.fits(small, in: map.area))
         // Not in the way: it stays.
         let clear = CGRect(x: -400, y: 1200, width: 300, height: 200)
-        XCTAssertEqual(GuestMap.aside(clear, from: box, in: map.area), clear)
+        XCTAssertEqual(GuestMap.aside(clear, from: [box], in: map.area), clear)
+    }
+
+    func testAWindowStepsAsideForAllBoxesAtOnce() {
+        let room = CGRect(x: 0, y: 0, width: 1000, height: 800)
+        let boxes = [CGRect(x: 300, y: 300, width: 200, height: 200), CGRect(x: 650, y: 300, width: 200, height: 200)]
+        let moved = GuestMap.aside(CGRect(x: 250, y: 200, width: 500, height: 400), from: boxes, in: room)
+        XCTAssertFalse(boxes.contains { $0.intersects(moved) })
+        XCTAssertTrue(GuestMap.fits(moved, in: room, slack: 0))
+        // No room at all: it stays inside.
+        XCTAssertEqual(GuestMap.aside(room, from: [room], in: room), room)
     }
 
     func testTheAreaLeavesOutTheDamagedStrips() {

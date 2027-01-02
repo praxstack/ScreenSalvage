@@ -98,22 +98,33 @@ public struct GuestMap: Equatable {
         )
     }
 
-    /// Where a window goes so that it does not cover `box`: into the free part
-    /// of `room` beside it that lets it keep most of its size, then the nearest.
-    public static func aside(_ frame: CGRect, from box: CGRect, in room: CGRect, gap: CGFloat = 12) -> CGRect {
-        let wide = box.insetBy(dx: -gap, dy: -gap).intersection(room)
-        guard !wide.isNull, frame.intersects(box) else { return fitted(frame, in: room) }
-        let free = [
-            CGRect(x: room.minX, y: room.minY, width: wide.minX - room.minX, height: room.height),
-            CGRect(x: wide.maxX, y: room.minY, width: room.maxX - wide.maxX, height: room.height),
-            CGRect(x: room.minX, y: room.minY, width: room.width, height: wide.minY - room.minY),
-            CGRect(x: room.minX, y: wide.maxY, width: room.width, height: room.maxY - wide.maxY),
-        ].filter { $0.width >= 1 && $0.height >= 1 }.map { fitted(frame, in: $0) }
-        func distance(_ r: CGRect) -> CGFloat { hypot(r.midX - frame.midX, r.midY - frame.midY) }
-        return free.max {
-            let a = $0.width * $0.height, b = $1.width * $1.height
-            return a == b ? distance($0) > distance($1) : a < b
-        } ?? fitted(frame, in: room)
+    /// Where a window goes so that it covers none of `boxes`: into the free
+    /// part of `room` that lets it keep most of its size, then the nearest.
+    public static func aside(_ frame: CGRect, from boxes: [CGRect], in room: CGRect, gap: CGFloat = 12) -> CGRect {
+        guard boxes.contains(where: { $0.intersects(frame) }) else { return fitted(frame, in: room) }
+        let taken = boxes.map { $0.insetBy(dx: -gap, dy: -gap).intersection(room) }.filter { !$0.isNull }
+        // Every free part is bounded by edges of the room or of a box.
+        let xs = Set([room.minX, room.maxX] + taken.flatMap { [$0.minX, $0.maxX] }).sorted()
+        let ys = Set([room.minY, room.maxY] + taken.flatMap { [$0.minY, $0.maxY] }).sorted()
+        var best: (frame: CGRect, size: CGFloat, distance: CGFloat)?
+        for (i, left) in xs.enumerated() {
+            for right in xs[(i + 1)...] {
+                for (j, top) in ys.enumerated() {
+                    for bottom in ys[(j + 1)...] {
+                        let part = CGRect(x: left, y: top, width: right - left, height: bottom - top)
+                        // Rounding may take up to a point off each side.
+                        guard part.width >= 2, part.height >= 2,
+                              !taken.contains(where: { $0.intersects(part) }) else { continue }
+                        let spot = fitted(frame, in: part)
+                        let size = spot.width * spot.height
+                        let distance = hypot(spot.midX - frame.midX, spot.midY - frame.midY)
+                        if let best, size < best.size || (size == best.size && distance >= best.distance) { continue }
+                        best = (spot, size, distance)
+                    }
+                }
+            }
+        }
+        return best?.frame ?? fitted(frame, in: room)
     }
 
     public static func fits(_ frame: CGRect, in room: CGRect, slack: CGFloat = 2) -> Bool {
