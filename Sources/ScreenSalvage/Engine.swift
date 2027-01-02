@@ -206,6 +206,31 @@ final class StreamWindow: NSWindow {
         place(screenFrame: screenFrame, streamRect: streamRect)
     }
 
+    /// Cuts openings into the picture, through which the real windows below it
+    /// show. In this window's own coordinates.
+    func open(_ holes: [NSRect]) {
+        guard let layer = contentView?.layer else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        // A clear window is only needed while there is something to see through it.
+        isOpaque = holes.isEmpty
+        backgroundColor = holes.isEmpty ? .black : .clear
+        guard !holes.isEmpty else {
+            layer.mask = nil
+            return
+        }
+        let kept = CAShapeLayer()
+        kept.frame = layer.bounds
+        var path = CGPath(rect: layer.bounds, transform: nil)
+        for hole in holes {
+            let radius = min(10, hole.width / 2, hole.height / 2)
+            path = path.subtracting(CGPath(roundedRect: hole, cornerWidth: radius, cornerHeight: radius, transform: nil))
+        }
+        kept.path = path
+        layer.mask = kept
+    }
+
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
@@ -312,6 +337,9 @@ final class SalvageSession {
     /// Reports how many windows are stuck on the hidden panel and cannot be
     /// moved yet, because Accessibility is not allowed. Zero clears the notice.
     var onStrays: ((Int) -> Void)?
+    /// A window hides from screen capture and its app would not let it be
+    /// moved into view. Gives the app's name.
+    var onHiddenWindow: ((String) -> Void)?
     var logCensus = false
 
     private var locked = false
@@ -368,6 +396,7 @@ final class SalvageSession {
     private var pointerTimer: Timer?
     private var sweepTimer: Timer?
     private var promptTimer: Timer?
+    private var guests: GuestKeeper?
     private var moveAttempts = MoveAttempts()
     private var moving = false
     private var watchdog: Timer?
@@ -941,6 +970,7 @@ final class SalvageSession {
         }
         placeWindow()
         window?.orderFrontRegardless()
+        if let guests, !guests.isFor(panel: CGDisplayBounds(builtinID), desktop: virtualBounds()) { startGuests() }
     }
 
     // MARK: Pointer
@@ -963,8 +993,15 @@ final class SalvageSession {
     /// would be lost. Send it back to the nearest spot on the working desktop.
     private func keepPointerOffPanel() {
         guard state == .on, virtual != nil, let location = CGEvent(source: nil)?.location else { return }
-        guard CGDisplayBounds(builtinID).contains(location) else { return }
-        CGWarpMouseCursorPosition(Arrangement.nearestPoint(to: location, in: virtualBounds(), inset: 4))
+        let target: CGPoint
+        if let guests {
+            guard let next = guests.pointerTarget(from: location) else { return }
+            target = next
+        } else {
+            guard CGDisplayBounds(builtinID).contains(location) else { return }
+            target = Arrangement.nearestPoint(to: location, in: virtualBounds(), inset: 4)
+        }
+        CGWarpMouseCursorPosition(target)
         CGAssociateMouseAndMouseCursorPosition(1)
     }
 
@@ -989,12 +1026,58 @@ final class SalvageSession {
         // A password box on the panel hides the pointer, so it is looked for
         // more often than ordinary windows.
         promptTimer?.invalidate()
+        startGuests()
         let prompts = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
+            self?.guests?.scan()
             self?.sweep(promptsOnly: true)
         }
         RunLoop.main.add(prompts, forMode: .common)
         promptTimer = prompts
         sweep()
+    }
+
+    /// Windows that hide from screen capture are missing from the picture.
+    /// The keeper puts the real ones on the panel, and the picture makes way.
+    private func startGuests() {
+        guests?.stop()
+        guests = nil
+        window?.open([])
+        guard let layout, let display = virtual else { return }
+        let panel = CGDisplayBounds(builtinID)
+        let desktop = virtualBounds()
+        let map = GuestMap(
+            desktop: desktop,
+            area: GuestMap.area(panelBounds: panel, panel: layout.panel, safe: layout.safe)
+        )
+        let id = display.id, builtin = builtinID
+        let keeper = GuestKeeper(panel: panel, map: map) {
+            // Clear of the menu bar and the Dock in the picture, and of the
+            // panel's own menu bar, above which macOS lets no window go.
+            var room = map.area
+            if let screen = Displays.screen(for: id) {
+                let usable = screen.visibleFrame, full = screen.frame
+                room = map.toPanel(CGRect(
+                    x: desktop.minX + usable.minX - full.minX,
+                    y: desktop.minY + full.maxY - usable.maxY,
+                    width: usable.width,
+                    height: usable.height
+                ))
+            }
+            if let screen = Displays.screen(for: builtin) {
+                let top = panel.minY + screen.frame.maxY - screen.visibleFrame.maxY
+                if top > room.minY { room = CGRect(x: room.minX, y: top, width: room.width, height: max(room.maxY - top, 1)) }
+            }
+            return room
+        }
+        keeper.onHoles = { [weak self] holes in
+            // From the top left of all displays to the bottom left of the panel.
+            self?.window?.open(holes.map {
+                NSRect(x: $0.minX - panel.minX, y: panel.maxY - $0.maxY, width: $0.width, height: $0.height)
+            })
+        }
+        keeper.onRefused = { [weak self] name in self?.onHiddenWindow?(name) }
+        guests = keeper
+        keeper.scan()
     }
 
     private func tick() {
@@ -1070,9 +1153,12 @@ final class SalvageSession {
         guard state == .on, virtual != nil, !moving else { return }
         let panel = CGDisplayBounds(builtinID)
         let strays = WindowGatherer.strays(on: panel)
-        guard !strays.isEmpty, WindowGatherer.isTrusted else {
+        let trusted = WindowGatherer.isTrusted
+        guard !strays.isEmpty, trusted else {
             moveAttempts = MoveAttempts()
-            onStrays?(strays.count)
+            // Hidden windows cannot be brought into view without it either.
+            let unseen = trusted ? 0 : guests?.waiting ?? 0
+            onStrays?(strays.count + unseen)
             return
         }
         onStrays?(0)
@@ -1081,7 +1167,7 @@ final class SalvageSession {
         moving = true
         let token = GatherToken()
         gatherToken = token
-        WindowGatherer.gather(pids: pids, from: panel, into: virtualBounds(), token: token) { [weak self] moved in
+        WindowGatherer.gather(pids: pids, from: panel, into: virtualBounds(), sparing: guests?.frames ?? [], token: token) { [weak self] moved in
             if moved > 0 { Log.info("moved \(moved) window(s) onto the working desktop") }
             guard let self, self.gatherToken === token else { return }
             self.gatherToken = nil
@@ -1154,6 +1240,8 @@ final class SalvageSession {
         sweepTimer = nil
         promptTimer?.invalidate()
         promptTimer = nil
+        guests?.stop()
+        guests = nil
         moving = false
         hud?.close()
         hud = nil
@@ -1231,13 +1319,16 @@ enum WindowGatherer {
                   panel.contains(CGPoint(x: bounds.midX, y: bounds.midY)) else { return nil }
             let owner = level == 0 ? nil : NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
             guard StrayRule.belongsOnDesktop(level: level, owner: owner) else { return nil }
+            // A window that hides from screen capture is on the panel to be seen.
+            let sharing = info[kCGWindowSharingState as String] as? Int ?? 1
+            guard !GuestRule.isGuest(sharing: sharing, level: level, owner: owner) else { return nil }
             return Stray(pid: pid, isPrompt: StrayRule.isPrompt(level: level, owner: owner))
         }
     }
 
     /// Moves these apps' windows from the panel onto the desktop, then reports
     /// on the main queue how many it moved.
-    static func gather(pids: Set<pid_t>, from panel: CGRect, into desktop: CGRect, token: GatherToken, completion: ((Int) -> Void)? = nil) {
+    static func gather(pids: Set<pid_t>, from panel: CGRect, into desktop: CGRect, sparing guests: [CGRect] = [], token: GatherToken, completion: ((Int) -> Void)? = nil) {
         guard isTrusted, !panel.isEmpty, !desktop.isEmpty else {
             completion?(0)
             return
@@ -1253,26 +1344,37 @@ enum WindowGatherer {
                       let windows = value as? [AXUIElement] else { continue }
                 for window in windows {
                     guard let frame = frame(of: window),
+                          !guests.contains(where: { same($0, frame) }),
                           panel.contains(CGPoint(x: frame.midX, y: frame.midY)),
                           !flag(window, kAXMinimizedAttribute as String),
                           !flag(window, "AXFullScreen") else { continue }
                     let target = WindowPlacement.moved(frame, from: panel, into: desktop)
-                    var size = target.size
-                    var origin = target.origin
-                    guard let sizeValue = AXValueCreate(.cgSize, &size),
-                          let originValue = AXValueCreate(.cgPoint, &origin) else { continue }
                     // The layout this was planned for may be gone by now.
                     if token.isCancelled { break }
-                    // Size, place, then size again: some apps limit a window's
-                    // size to the display it is on at that moment.
-                    AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, sizeValue)
-                    let placed = AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, originValue)
-                    AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, sizeValue)
-                    if placed == .success { moved += 1 }
+                    if set(target, of: window) { moved += 1 }
                 }
             }
             DispatchQueue.main.async { completion?(moved) }
         }
+    }
+
+    /// Whether two readings are of the same window.
+    static func same(_ a: CGRect, _ b: CGRect) -> Bool {
+        abs(a.minX - b.minX) < 2 && abs(a.minY - b.minY) < 2 && abs(a.width - b.width) < 2 && abs(a.height - b.height) < 2
+    }
+
+    /// Places a window. True when its app accepted the position.
+    static func set(_ target: CGRect, of window: AXUIElement) -> Bool {
+        var size = target.size
+        var origin = target.origin
+        guard let sizeValue = AXValueCreate(.cgSize, &size),
+              let originValue = AXValueCreate(.cgPoint, &origin) else { return false }
+        // Size, place, then size again: some apps limit a window's size to
+        // the display it is on at that moment.
+        AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, sizeValue)
+        let placed = AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, originValue)
+        AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, sizeValue)
+        return placed == .success
     }
 
     private static func flag(_ element: AXUIElement, _ attribute: String) -> Bool {
@@ -1281,7 +1383,7 @@ enum WindowGatherer {
         return (value as? Bool) ?? false
     }
 
-    private static func frame(of window: AXUIElement) -> CGRect? {
+    static func frame(of window: AXUIElement) -> CGRect? {
         var positionValue: CFTypeRef?
         var sizeValue: CFTypeRef?
         guard AXUIElementCopyAttributeValue(window, kAXPositionAttribute as CFString, &positionValue) == .success,
