@@ -170,6 +170,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         session.onFailure = { [weak self] error in self?.report(error) }
         session.onAdjustRequested = { [weak self] in self?.showCrop() }
         session.onStrays = { [weak self] count in self?.straysChanged(count) }
+        session.onHiddenWindow = { [weak self] name in
+            self?.tell(
+                "\(name) has a window you can't see here",
+                detail: "It hides from screen capture, and it could not be moved into view. Press \u{2303}\u{2325}\u{2318} Esc to use it on the full screen, and again to come back.",
+                quiet: true
+            )
+        }
         session.onSettled = { [weak self] in self?.settledIn() }
         session.onStoppedFromSystemMenu = { [weak self] in
             self?.tell(

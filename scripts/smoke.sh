@@ -542,6 +542,36 @@ else
 fi
 fi # prompt
 
+# 9d. A window that hides from screen capture is missing from the picture: the
+# real one is shown on the panel, and can be used there.
+if want hidden; then
+HIDDEN=".build/hidden-window"
+if [ ! -x "$HIDDEN" ] || [ scripts/tools/hidden-window.swift -nt "$HIDDEN" ]; then
+    rm -f "$HIDDEN"
+    swiftc -O scripts/tools/hidden-window.swift -o "$HIDDEN" 2> "$OUT/hidden-build.log" || HIDDEN=""
+fi
+if [ -z "$HIDDEN" ]; then
+    fail "window hidden from capture: the helper did not build" "$(tail -3 "$OUT/hidden-build.log")"
+elif [ -n "$LOCK_FLAG" ] || ! echo "$probe" | grep -q "accessibility allowed: true"; then
+    skip "window hidden from capture" "needs an unlocked screen and the Accessibility permission"
+else
+    start hidden --on --no-confirm --auto-quit 45
+    if await "$OUT/hidden.log" "first frame on screen" 8; then
+        sleep 1
+        said="$("$HIDDEN" "$MARGINS" 2>&1)"; code=$?
+        case "$code" in
+            0) pass "a window hidden from capture can be seen and used" "$said" ;;
+            3) skip "window hidden from capture" "$said" ;;
+            *) fail "a window hidden from capture can be seen and used" "$said" "$(tail -3 "$OUT/hidden.log")" ;;
+        esac
+        kill -TERM "$PID" 2>/dev/null; finish 15
+        restored "window hidden from capture"
+    else
+        kill "$PID" 2>/dev/null; finish; fail "window hidden from capture: never switched on" "$(tail -3 "$OUT/hidden.log")"
+    fi
+fi
+fi # hidden
+
 # 10. The stop shortcut, and a double press.
 if want keys; then
 KEY=".build/press-shortcut"

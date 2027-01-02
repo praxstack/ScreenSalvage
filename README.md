@@ -44,7 +44,7 @@ If the frame's top edge is above the camera housing, part of the menu bar ends u
 | Permission | Why |
 | --- | --- |
 | Screen & System Audio Recording | To redraw the desktop inside the frame. The picture stays in memory on this Mac. Nothing is saved or sent. |
-| Accessibility | To move windows that were already open into the frame, and macOS password boxes that open outside it. Optional, but without it those windows stay hidden until you switch off, and a password box can cover the pointer. |
+| Accessibility | To move windows that were already open into the frame, and macOS password boxes that open outside it. Optional, but without it those windows stay hidden until you switch off, and a password box can cover the pointer. It is also needed to show windows that hide from screen capture. |
 
 ## What keeps it safe
 
@@ -118,6 +118,7 @@ Terms used above:
 - The login window and lock screen use the full panel. This app cannot change that.
 - While it is on, macOS shows its screen-recording indicator, and asks now and then whether to keep allowing it.
 - The gap for the camera moves menu bar icons only. An app with a very long row of menus can still run behind the camera.
+- Some windows hide from screen capture, such as the browser window in which you log in for Claude. The picture cannot include them, so ScreenSalvage puts the real window in the working area instead. It stays hidden from screenshots and recordings. It looks a little larger than the rest and stays in front of other windows until you close or minimize it. If an app does not let its window be moved, ScreenSalvage tells you to switch to the full screen.
 - Copy-protected video (some streaming services) may show as a black rectangle, because macOS keeps it out of every screen capture. Play it on an external monitor, or switch ScreenSalvage off for the film. Not tested here.
 - ⌘⇧3 saves an extra picture, of the panel itself.
 - It depends on `CGVirtualDisplay`, a part of macOS that Apple does not document and could change.
