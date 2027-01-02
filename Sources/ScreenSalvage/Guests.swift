@@ -220,6 +220,19 @@ final class GuestKeeper {
         }) else { return .notAWindow }
         if token.isCancelled { return .refused }
         guard WindowGatherer.set(target, of: window) else { return .refused }
+        // On one display a window glides to its new place, and a change of size
+        // meanwhile stops it on the way. So look where it ended up, and then
+        // size and place it again, one after the other.
+        for _ in 0..<3 {
+            usleep(300_000)
+            guard !token.isCancelled, !CGEventSource.buttonState(.combinedSessionState, button: .left),
+                  let now = WindowGatherer.frame(of: window), !WindowGatherer.same(now, target) else { break }
+            if abs(now.width - target.width) >= 2 || abs(now.height - target.height) >= 2 {
+                WindowGatherer.resize(window, to: target.size)
+                usleep(300_000)
+            }
+            WindowGatherer.place(window, at: target.origin)
+        }
         guard let now = WindowGatherer.frame(of: window) else { return .refused }
         // An app may insist on a size. It must still end up inside the target.
         return GuestMap.fits(now, in: target) ? .moved : .refused
