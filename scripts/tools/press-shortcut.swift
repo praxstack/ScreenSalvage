@@ -14,3 +14,12 @@ for down in [true, false] {
     event.post(tap: .cghidEventTap)
     usleep(40_000)
 }
+// Let go of the modifiers as well. Otherwise macOS goes on treating them as
+// held down, and the next click or key press counts as a shortcut.
+for key in [59, 58, 55] as [CGKeyCode] {
+    guard let event = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: false) else { exit(1) }
+    event.type = .flagsChanged
+    event.flags = []
+    event.post(tap: .cghidEventTap)
+    usleep(10_000)
+}

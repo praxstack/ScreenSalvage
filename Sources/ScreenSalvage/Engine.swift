@@ -462,6 +462,8 @@ final class SalvageSession {
 
     /// When the last switch off finished.
     private(set) var lastSwitchOff = Date.distantPast
+    /// How often "off" was asked for, to notice a request during a switch.
+    private var offRequests = 0
 
     /// While set, the session stays off whatever else is asked of it. The
     /// crop screen sets this, so nothing switches on underneath it.
@@ -525,6 +527,7 @@ final class SalvageSession {
     }
 
     func turnOff() {
+        offRequests += 1
         wanted = false
         replanUntil = nil
         retryNotBefore = nil
@@ -918,7 +921,14 @@ final class SalvageSession {
         if code == SCStreamError.userStopped.rawValue {
             // The person pressed "stop sharing" in the menu bar.
             let confirmed = layoutIsConfirmed
+            let requests = offRequests + 1
             turnOff()
+            // Switching off takes a moment. If the person asked for "off" in
+            // that time, it stays off and there is nothing to ask them.
+            guard offRequests == requests else {
+                Log.info("staying off: that was asked for during the stop")
+                return
+            }
             onStoppedFromSystemMenu?(confirmed)
             return
         }
@@ -1167,7 +1177,7 @@ final class SalvageSession {
         moving = true
         let token = GatherToken()
         gatherToken = token
-        WindowGatherer.gather(pids: pids, from: panel, into: virtualBounds(), sparing: guests?.frames ?? [], token: token) { [weak self] moved in
+        WindowGatherer.gather(pids: pids, from: panel, into: virtualBounds(), sparing: guests?.frames ?? [:], token: token) { [weak self] moved in
             if moved > 0 { Log.info("moved \(moved) window(s) onto the working desktop") }
             guard let self, self.gatherToken === token else { return }
             self.gatherToken = nil
@@ -1178,6 +1188,7 @@ final class SalvageSession {
     /// The menu command: try again, including apps that refused before.
     func bringWindowsIntoView() {
         moveAttempts = MoveAttempts()
+        guests?.retry()
         sweep()
     }
 
@@ -1328,7 +1339,7 @@ enum WindowGatherer {
 
     /// Moves these apps' windows from the panel onto the desktop, then reports
     /// on the main queue how many it moved.
-    static func gather(pids: Set<pid_t>, from panel: CGRect, into desktop: CGRect, sparing guests: [CGRect] = [], token: GatherToken, completion: ((Int) -> Void)? = nil) {
+    static func gather(pids: Set<pid_t>, from panel: CGRect, into desktop: CGRect, sparing guests: [pid_t: [CGRect]] = [:], token: GatherToken, completion: ((Int) -> Void)? = nil) {
         guard isTrusted, !panel.isEmpty, !desktop.isEmpty else {
             completion?(0)
             return
@@ -1344,7 +1355,7 @@ enum WindowGatherer {
                       let windows = value as? [AXUIElement] else { continue }
                 for window in windows {
                     guard let frame = frame(of: window),
-                          !guests.contains(where: { same($0, frame) }),
+                          !(guests[pid] ?? []).contains(where: { same($0, frame) }),
                           panel.contains(CGPoint(x: frame.midX, y: frame.midY)),
                           !flag(window, kAXMinimizedAttribute as String),
                           !flag(window, "AXFullScreen") else { continue }
