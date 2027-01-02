@@ -303,7 +303,7 @@ final class SalvageSession {
     /// confirmed they can see.
     var onSettled: (() -> Void)?
     /// The picture was stopped from the macOS screen sharing menu. The value
-    /// is false when the layout was still waiting for "can you see it?".
+    /// is false when the person had not yet confirmed the layout.
     var onStoppedFromSystemMenu: ((Bool) -> Void)?
     /// Skips the "can you see it?" check. Used by automated runs only.
     var skipConfirm = false
@@ -830,13 +830,20 @@ final class SalvageSession {
         }
     }
 
+    /// Whether the person has said they can see the layout that is on. It is
+    /// false from the start of a new layout, before the question is even asked.
+    private var layoutIsConfirmed: Bool {
+        guard let layout else { return false }
+        return skipConfirm || Settings.shared.confirmedSignature == layout.signature
+    }
+
     private func firstFrameArrived() {
         Log.info("first frame on screen")
         watchdog?.invalidate()
         movePointerOntoDesktop()
         startSweep()
         guard let layout else { return }
-        if skipConfirm || Settings.shared.confirmedSignature == layout.signature {
+        if layoutIsConfirmed {
             onChange?()
             if !skipConfirm { onSettled?() }
             return
@@ -881,7 +888,7 @@ final class SalvageSession {
         Log.info("stream stopped: \(error?.localizedDescription ?? "no error") (\(code))")
         if code == SCStreamError.userStopped.rawValue {
             // The person pressed "stop sharing" in the menu bar.
-            let confirmed = !isConfirming
+            let confirmed = layoutIsConfirmed
             turnOff()
             onStoppedFromSystemMenu?(confirmed)
             return

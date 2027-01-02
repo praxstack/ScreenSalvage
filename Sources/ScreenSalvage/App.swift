@@ -113,6 +113,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// stop from the macOS screen sharing menu.
     private var comeBackTimer: Timer?
     private var comeBackLeft = 0
+    /// Asked to come back that way, but not on yet: a lock can hold it up.
+    private var comingBack = false
     /// When the working area last came back that way.
     private var lastComeBack: Date?
     /// An ordinary copy is about to take over from this one.
@@ -166,6 +168,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if options.test, let seconds = options.confirmSeconds { session.confirmSeconds = seconds }
         session.onChange = { [weak self] in
             guard let self else { return }
+            if self.comingBack, self.session.state == .on {
+                self.comingBack = false
+                self.lastComeBack = Date()
+                Log.info("back on after the stop")
+            }
             self.refreshStatusIcon()
             self.syncCameraSpacer()
         }
@@ -280,8 +287,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: Turning on
 
     /// Asks for what is missing first, then switches the working area on.
-    private func turnOn() {
+    private func turnOn(byItself: Bool = false) {
         cancelComeBack()
+        comingBack = byItself
         closeNotice()
         strayNoticeDismissed = false
         let settings = Settings.shared
@@ -566,8 +574,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 return
             }
             Log.info("coming back on after the stop")
-            self.lastComeBack = Date()
-            self.turnOn()
+            self.turnOn(byItself: true)
         }
         RunLoop.main.add(timer, forMode: .common)
         comeBackTimer = timer
