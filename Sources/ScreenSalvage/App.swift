@@ -109,6 +109,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var holdOff = false
     private var stayOff = false
     private var strayNoticeDismissed = false
+    /// Runs while the working area is about to come back by itself after a
+    /// stop from the macOS screen sharing menu.
+    private var comeBackTimer: Timer?
+    private var comeBackLeft = 0
+    /// Asked to come back that way, but not on yet: a lock can hold it up.
+    private var comingBack = false
+    /// When the working area last came back that way.
+    private var lastComeBack: Date?
     /// An ordinary copy is about to take over from this one.
     private var handingOver = false
 
@@ -160,6 +168,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if options.test, let seconds = options.confirmSeconds { session.confirmSeconds = seconds }
         session.onChange = { [weak self] in
             guard let self else { return }
+            if self.comingBack, self.session.state == .on {
+                self.comingBack = false
+                self.lastComeBack = Date()
+                Log.info("back on after the stop")
+            }
             self.refreshStatusIcon()
             self.syncCameraSpacer()
         }
@@ -171,13 +184,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         session.onAdjustRequested = { [weak self] in self?.showCrop() }
         session.onStrays = { [weak self] count in self?.straysChanged(count) }
         session.onSettled = { [weak self] in self?.settledIn() }
-        session.onStoppedFromSystemMenu = { [weak self] in
-            self?.tell(
-                "ScreenSalvage is switched off",
-                detail: "The picture was stopped from the macOS screen sharing menu. Switch it back on with \u{2303}\u{2325}\u{2318} Esc or from the menu bar icon.",
-                quiet: true
-            )
-        }
+        session.onStoppedFromSystemMenu = { [weak self] confirmed in self?.stoppedFromSystemMenu(confirmed: confirmed) }
 
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         let menu = NSMenu()
@@ -199,6 +206,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             // Stand-ins for locking and unlocking the screen, for checks.
             watch(SIGUSR1) { [weak self] in self?.session.setLocked(true, standIn: true) }
             watch(SIGUSR2) { [weak self] in self?.session.setLocked(false) }
+            // A stand-in for a stop from the macOS screen sharing menu.
+            watch(SIGINFO) { [weak self] in self?.session.standInForSystemStop() }
             // A stand-in for a hang: the main thread stops for a minute.
             watch(SIGHUP) {
                 Log.info("check run: blocking the main thread")
@@ -230,7 +239,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         // Read as late as this, so that a last-moment Turn On counts.
-        if handingOver { Settings.shared.stayOffOnce = !session.wanted && !session.held }
+        if handingOver { Settings.shared.stayOffOnce = !session.wanted && !session.held && comeBackTimer == nil }
+        cancelComeBack()
         session.shutdown()
         if !options.test { Settings.shared.endedCleanly = true }
     }
@@ -277,7 +287,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: Turning on
 
     /// Asks for what is missing first, then switches the working area on.
-    private func turnOn() {
+    private func turnOn(byItself: Bool = false) {
+        cancelComeBack()
+        comingBack = byItself
         closeNotice()
         strayNoticeDismissed = false
         let settings = Settings.shared
@@ -347,6 +359,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // with, so a press right after a switch off still means "off".
         let justSwitchedOff = Date().timeIntervalSince(session.lastSwitchOff) < 1.2
         if session.isBusy || justSwitchedOff || session.state == .on || session.wanted {
+            if comeBackTimer != nil {
+                // Off was asked for while it was about to come back.
+                cancelComeBack()
+                closeNotice()
+            }
             session.turnOff()
         } else if Settings.shared.margins == nil {
             showCrop()
@@ -362,9 +379,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func openCrop() {
         guard !crop.isShowing else { return }
-        closeNotice()
         // "Wanted" counts too: the session may be about to switch on by itself.
-        let wasOn = session.state == .on || session.wanted
+        // So does a stop that is about to be undone.
+        let wasOn = session.state == .on || session.wanted || comeBackTimer != nil
+        cancelComeBack()
+        closeNotice()
         session.held = true
         if wasOn {
             session.turnOff()
@@ -512,6 +531,60 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    /// A press on the stop button in that menu may be an accident, and it
+    /// leaves the whole desktop on a damaged screen. So the working area comes
+    /// back by itself unless the person says otherwise.
+    private func stoppedFromSystemMenu(confirmed: Bool) {
+        let sinceComeBack = lastComeBack.map { Date().timeIntervalSince($0) }
+        let comesBack = StopReturn.comesBack(confirmed: confirmed, sinceLastReturn: sinceComeBack)
+        cancelComeBack()
+        closeNotice()
+        Log.info("stopped from the screen sharing menu; \(comesBack ? "back on in \(StopReturn.delay) s" : "staying off")")
+        if comesBack { startComeBack() }
+        guard !headless else { return }
+        notice = NoticePanel(
+            title: "ScreenSalvage is switched off",
+            detail: comesBack
+                ? "The picture was stopped from the macOS screen sharing menu."
+                : "The picture was stopped from the macOS screen sharing menu. You can also switch it back on with \u{2303}\u{2325}\u{2318} Esc.",
+            status: comesBack ? comeBackText : nil,
+            accept: "Turn Back On",
+            decline: "Stay Off",
+            quiet: true,
+            centredIn: workingRect(),
+            onAccept: { [weak self] in self?.turnOn() },
+            onClose: { [weak self] in
+                guard let self else { return }
+                if self.comeBackTimer != nil { Log.info("staying off, as asked") }
+                self.cancelComeBack()
+                self.notice = nil
+            }
+        )
+    }
+
+    private var comeBackText: String { "Back on in \(comeBackLeft) s" }
+
+    private func startComeBack() {
+        comeBackLeft = StopReturn.delay
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            self.comeBackLeft -= 1
+            guard self.comeBackLeft <= 0 else {
+                self.notice?.update(status: self.comeBackText)
+                return
+            }
+            Log.info("coming back on after the stop")
+            self.turnOn(byItself: true)
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        comeBackTimer = timer
+    }
+
+    private func cancelComeBack() {
+        comeBackTimer?.invalidate()
+        comeBackTimer = nil
+    }
+
     private func closeNotice() {
         notice?.close()
         notice = nil
@@ -612,6 +685,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             headline = String(format: "On  \u{00B7}  %.1f\u{2033} working screen", layout.diagonalInches)
         } else if session.wanted {
             headline = "Waiting  \u{00B7}  switches on by itself"
+        } else if comeBackTimer != nil {
+            headline = "Off  \u{00B7}  back on in a moment"
         } else {
             headline = "Off  \u{00B7}  full screen"
         }

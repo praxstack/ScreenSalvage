@@ -302,8 +302,9 @@ final class SalvageSession {
     /// Called each time the working area is on with a layout the person has
     /// confirmed they can see.
     var onSettled: (() -> Void)?
-    /// The picture was stopped from the macOS screen sharing menu.
-    var onStoppedFromSystemMenu: (() -> Void)?
+    /// The picture was stopped from the macOS screen sharing menu. The value
+    /// is false when the person had not yet confirmed the layout.
+    var onStoppedFromSystemMenu: ((Bool) -> Void)?
     /// Skips the "can you see it?" check. Used by automated runs only.
     var skipConfirm = false
     /// How long the "can you see it?" check waits before going back.
@@ -829,13 +830,20 @@ final class SalvageSession {
         }
     }
 
+    /// Whether the person has said they can see the layout that is on. It is
+    /// false from the start of a new layout, before the question is even asked.
+    private var layoutIsConfirmed: Bool {
+        guard let layout else { return false }
+        return skipConfirm || Settings.shared.confirmedSignature == layout.signature
+    }
+
     private func firstFrameArrived() {
         Log.info("first frame on screen")
         watchdog?.invalidate()
         movePointerOntoDesktop()
         startSweep()
         guard let layout else { return }
-        if skipConfirm || Settings.shared.confirmedSignature == layout.signature {
+        if layoutIsConfirmed {
             onChange?()
             if !skipConfirm { onSettled?() }
             return
@@ -869,13 +877,20 @@ final class SalvageSession {
         )
     }
 
+    /// For checks: what follows a press on "stop sharing" in the menu bar.
+    func standInForSystemStop() {
+        guard state == .on else { return }
+        captureStopped(NSError(domain: SCStreamErrorDomain, code: SCStreamError.userStopped.rawValue))
+    }
+
     private func captureStopped(_ error: Error?) {
         let code = (error as NSError?)?.code ?? 0
         Log.info("stream stopped: \(error?.localizedDescription ?? "no error") (\(code))")
         if code == SCStreamError.userStopped.rawValue {
             // The person pressed "stop sharing" in the menu bar.
+            let confirmed = layoutIsConfirmed
             turnOff()
-            onStoppedFromSystemMenu?()
+            onStoppedFromSystemMenu?(confirmed)
             return
         }
         if standDownReason() != nil {

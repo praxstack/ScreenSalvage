@@ -276,6 +276,19 @@ final class SurvivalTests: XCTestCase {
         XCTAssertNil(RetryPolicy.delay(afterFailures: 9))
     }
 
+    func testAStopFromTheSharingMenuIsUndoneOnce() {
+        XCTAssertTrue(StopReturn.comesBack(confirmed: true, sinceLastReturn: nil))
+        XCTAssertFalse(StopReturn.comesBack(confirmed: true, sinceLastReturn: 5), "a second stop is meant")
+        XCTAssertFalse(StopReturn.comesBack(confirmed: true, sinceLastReturn: 59.9))
+        XCTAssertTrue(StopReturn.comesBack(confirmed: true, sinceLastReturn: 60))
+        XCTAssertTrue(StopReturn.comesBack(confirmed: true, sinceLastReturn: -30), "the clock was set back")
+    }
+
+    func testAStopWhileTheLayoutIsUnconfirmedStaysOff() {
+        XCTAssertFalse(StopReturn.comesBack(confirmed: false, sinceLastReturn: nil))
+        XCTAssertFalse(StopReturn.comesBack(confirmed: false, sinceLastReturn: 600))
+    }
+
     func testACleanEndClearsTheCount() {
         let verdict = CrashLoop.record(previousEndedCleanly: true, recent: [100, 110], now: 120)
         XCTAssertEqual(verdict, CrashLoop.Verdict(recent: [], holdOff: false))

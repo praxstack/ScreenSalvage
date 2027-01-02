@@ -293,12 +293,16 @@ final class NoticePanel: NSObject {
     private var panel: FloatingPanel?
     private let onAccept: (() -> Void)?
     private let onClose: () -> Void
+    private var statusLabel: NSTextField?
 
-    /// `decline` adds a second, plain button. `onAccept` runs when the filled
-    /// button is pressed; `onClose` runs however the panel goes away.
+    /// `decline` adds a second, plain button, and `status` a line that can
+    /// change while the notice is up. `onAccept` runs when the filled button
+    /// is pressed. `onClose` runs when the person closes the notice any other
+    /// way, or presses the filled button of a notice without `onAccept`.
     init(
         title: String,
         detail: String,
+        status: String? = nil,
         accept: String = "OK",
         decline: String? = nil,
         quiet: Bool = false,
@@ -318,13 +322,20 @@ final class NoticePanel: NSObject {
         if decline == nil, !quiet { ok.keyEquivalent = "\r" }
         var row: [NSView] = [NSView(), ok]
         if let decline {
-            row.insert(Card.plainButton(decline, target: self, action: #selector(declinePressed)), at: 0)
+            row.insert(Card.plainButton(decline, target: self, action: #selector(declinePressed)), at: 1)
         }
         let buttons = NSStackView(views: row)
         buttons.orientation = .horizontal
         buttons.distribution = .fill
 
         let stack = NSStackView(views: [heading, body, buttons])
+        if let status {
+            let label = Card.label(status, size: 12, color: Palette.inkSecondary)
+            label.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+            buttons.insertArrangedSubview(label, at: 0)
+            buttons.alignment = .centerY
+            statusLabel = label
+        }
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 0
@@ -360,8 +371,12 @@ final class NoticePanel: NSObject {
     @objc private func okPressed() {
         guard panel != nil else { return }
         close()
-        onAccept?()
-        onClose()
+        // What `onAccept` does may put up the next notice, so nothing follows it.
+        if let onAccept { onAccept() } else { onClose() }
+    }
+
+    func update(status: String) {
+        statusLabel?.stringValue = status
     }
 
     @objc private func declinePressed() {

@@ -4,7 +4,7 @@
 #
 #   scripts/smoke.sh            checks on the build in build/
 #   SMOKE_ONLY="camera keys" scripts/smoke.sh   only the checks named
-#                               (on revert stayoff lock retry giveup kill9 hang plug
+#                               (on revert stayoff lock stop retry giveup kill9 hang plug
 #                               sibling camera prompt keys still nap)
 #   scripts/smoke.sh --agent    checks on the installed app and its launchd agent
 #
@@ -285,6 +285,29 @@ else
     kill "$PID" 2>/dev/null; finish; fail "lock: never switched on" "$(tail -3 "$OUT/lock.log")"
 fi
 fi # lock
+
+# 3b. Stopped from the macOS screen sharing menu (a stand-in signal): comes back
+# once by itself after 10 s, and stays off when it is stopped again.
+if want stop; then
+start stop --on --no-confirm --auto-quit 38
+if await "$OUT/stop.log" "first frame on screen" 8; then
+    kill -INFO "$PID"
+    await "$OUT/stop.log" "coming back on after the stop" 14; back=$?
+    for _ in $(seq 1 40); do [ "$(grep -c "first frame on screen" "$OUT/stop.log")" -ge 2 ] && break; sleep 0.2; done
+    frames="$(grep -c "first frame on screen" "$OUT/stop.log")"
+    kill -INFO "$PID"
+    await "$OUT/stop.log" "sharing menu; staying off" 4; stayed=$?
+    finish
+    if [ "$back" -eq 0 ] && [ "$frames" -eq 2 ] && [ "$stayed" -eq 0 ] && [ "$(grep -c "first frame on screen" "$OUT/stop.log")" -eq 2 ] && grep -q "report: state=off" "$OUT/stop.log"; then
+        restored "stop" && pass "stopped from the sharing menu: comes back once, a second stop holds" \
+            "$(evidence "$OUT/stop.log" 'back on in')" "$(evidence "$OUT/stop.log" 'staying off')" "$(evidence "$OUT/stop.log" 'report: ')"
+    else
+        fail "stopped from the sharing menu: comes back once, a second stop holds" "came back: $back, pictures: $frames, second stop held: $stayed" "$(tail -3 "$OUT/stop.log")"
+    fi
+else
+    kill "$PID" 2>/dev/null; finish; fail "stop: never switched on" "$(tail -3 "$OUT/stop.log")"
+fi
+fi # stop
 
 # 4. A switch-on that fails twice is tried again.
 if want retry; then
