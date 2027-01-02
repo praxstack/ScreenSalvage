@@ -65,7 +65,7 @@ If the frame's top edge is above the camera housing, part of the menu bar ends u
 | It keeps dying | After three unclean stops or three failed starts within ten minutes it stays off and says so, so the screens do not keep flipping. |
 | Sleep, lock, another user's session | It switches off for the duration and back on afterwards. This holds when only the displays sleep too: that is a reason to wait and is never counted as a failure. |
 | A monitor is plugged in or pulled out | It plans the layout again around the new set of displays. |
-| The picture is stopped from the macOS screen sharing menu | It switches off and tells you how to switch back on. |
+| The picture is stopped from the macOS screen sharing menu | It switches off and comes back after 10 seconds, unless you press **Stay Off**. If you stop it again within a minute, it stays off. |
 | A still screen | macOS sends no pictures while nothing changes. The app asks for a sign of life before it treats the stream as dead. |
 | You quit it from the menu | It stays quit until you open it again or log in again. |
 

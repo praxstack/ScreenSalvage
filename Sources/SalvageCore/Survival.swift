@@ -43,6 +43,25 @@ public enum CrashLoop {
     }
 }
 
+/// Decides whether the working area comes back by itself after it was stopped
+/// from the macOS screen sharing menu.
+public enum StopReturn {
+    /// Seconds the person has to say "Stay Off".
+    public static let delay = 10
+    /// A second stop this soon after coming back is taken as meant.
+    public static let window: TimeInterval = 60
+
+    /// - Parameters:
+    ///   - confirmed: false while the person has yet to say they can see the layout.
+    ///   - sinceLastReturn: seconds since it last came back by itself, or nil.
+    public static func comesBack(confirmed: Bool, sinceLastReturn: TimeInterval?) -> Bool {
+        guard confirmed else { return false }
+        guard let sinceLastReturn else { return true }
+        // Below zero means the clock was set back, which says nothing.
+        return sinceLastReturn < 0 || sinceLastReturn >= window
+    }
+}
+
 /// Tells a quiet stream from a dead one. macOS sends no pictures while the
 /// screen is still, so silence alone proves nothing. The app first asks for a
 /// sign of life (it redraws one point of the desktop) and only treats the
