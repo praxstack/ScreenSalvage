@@ -26,7 +26,8 @@ final class GuestKeeper {
     private(set) var holes: [CGRect] = []
     /// Where the guests are, so that ordinary sweeps leave them alone.
     private(set) var frames: [CGRect] = []
-    /// Hidden windows still on the desktop, where nobody can see them.
+    /// Hidden windows that cannot be seen in full: still on the desktop, or
+    /// reaching out of the working area.
     private(set) var waiting = 0
 
     private let panel: CGRect
@@ -42,6 +43,12 @@ final class GuestKeeper {
         self.panel = panel
         self.map = map
         self.room = room
+    }
+
+    /// False once the displays were rearranged, so that the places it works
+    /// with are out of date.
+    func isFor(panel: CGRect, desktop: CGRect) -> Bool {
+        self.panel == panel && map.desktop == desktop
     }
 
     func stop() {
@@ -82,7 +89,7 @@ final class GuestKeeper {
             let count = tries[guest.id, default: 0]
             guard count < GuestRule.tries else { continue }
             tries[guest.id] = count + 1
-            move(guest, to: target, lastTry: onDesktop && count + 1 == GuestRule.tries)
+            move(guest, to: target, lastTry: count + 1 == GuestRule.tries)
             return
         }
     }
@@ -95,6 +102,7 @@ final class GuestKeeper {
         let guests = windows.filter { $0.isGuest && isOn(panel, $0.frame) }
         frames = guests.map(\.frame)
         waiting = windows.filter { $0.isGuest && isOn(map.desktop, $0.frame) }.count
+            + guests.filter { !GuestMap.fits($0.frame, in: map.area) }.count
         // The menus and sheets of a guest open beside it on the panel.
         let owners = Set(guests.map(\.pid))
         var open = windows
@@ -168,6 +176,7 @@ final class GuestKeeper {
         if token.isCancelled { return .refused }
         guard WindowGatherer.set(target, of: window) else { return .refused }
         guard let now = WindowGatherer.frame(of: window) else { return .refused }
-        return target.contains(CGPoint(x: now.midX, y: now.midY)) ? .moved : .refused
+        // An app may insist on a size. It must still end up inside the target.
+        return GuestMap.fits(now, in: target) ? .moved : .refused
     }
 }

@@ -955,6 +955,7 @@ final class SalvageSession {
         }
         placeWindow()
         window?.orderFrontRegardless()
+        if let guests, !guests.isFor(panel: CGDisplayBounds(builtinID), desktop: virtualBounds()) { startGuests() }
     }
 
     // MARK: Pointer
@@ -1137,10 +1138,11 @@ final class SalvageSession {
         guard state == .on, virtual != nil, !moving else { return }
         let panel = CGDisplayBounds(builtinID)
         let strays = WindowGatherer.strays(on: panel)
-        guard !strays.isEmpty, WindowGatherer.isTrusted else {
+        let trusted = WindowGatherer.isTrusted
+        guard !strays.isEmpty, trusted else {
             moveAttempts = MoveAttempts()
             // Hidden windows cannot be brought into view without it either.
-            let unseen = WindowGatherer.isTrusted ? 0 : guests?.waiting ?? 0
+            let unseen = trusted ? 0 : guests?.waiting ?? 0
             onStrays?(strays.count + unseen)
             return
         }
